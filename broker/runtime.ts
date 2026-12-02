@@ -588,14 +588,22 @@ class ParleyBroker {
     return { stagedBaselineToken };
   }
 
+  /** Runs after the message reached the receiver, so it must not throw: an
+   * escaping error closes the sender's connection, reports the delivered message
+   * as unknown, and skips its reply route. An uncommitted baseline only means
+   * the next contact counts as a first contact again. */
   private finalizeSenderContact(plan: DirectContactPlan | undefined, stagedBaselineToken?: string): void {
     if (!plan?.durableBaseline || !stagedBaselineToken) return;
-    if (!this.collaborationState.acceptStagedFirstContactBaseline(
-      plan.scopeId,
-      plan.observerSessionId,
-      stagedBaselineToken,
-    )) {
-      throw new Error("Failed to commit first-contact collaboration baseline");
+    try {
+      if (!this.collaborationState.acceptStagedFirstContactBaseline(
+        plan.scopeId,
+        plan.observerSessionId,
+        stagedBaselineToken,
+      )) {
+        console.error("First-contact collaboration baseline was no longer staged; not committed");
+      }
+    } catch (error) {
+      console.error("Failed to commit first-contact collaboration baseline:", error);
     }
   }
 

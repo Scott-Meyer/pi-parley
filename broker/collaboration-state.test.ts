@@ -377,10 +377,14 @@ test("a scope full of contact watermarks still admits new first contacts", () =>
       store.recordAcceptedContact("scope", "observer", `peer-${index}`, 0, true);
     }
 
+    // One first message stages both directions before either commits.
     for (const newcomer of ["newcomer-a", "newcomer-b", "newcomer-c"]) {
-      store.stageFirstContactBaseline("scope", "observer", newcomer, 0, `token-${newcomer}`);
-      assert.equal(store.acceptStagedFirstContactBaseline("scope", "observer", `token-${newcomer}`), true);
+      store.stageFirstContactBaseline("scope", "observer", newcomer, 0, `sender-${newcomer}`);
+      store.stageFirstContactBaseline("scope", newcomer, "observer", 0, `receiver-${newcomer}`);
+      assert.equal(store.acceptStagedFirstContactBaseline("scope", "observer", `sender-${newcomer}`), true);
+      assert.equal(store.acceptStagedFirstContactBaseline("scope", newcomer, `receiver-${newcomer}`), true);
       assert.equal(store.readContact("scope", "observer", newcomer).lastContactGeneration, 0);
+      assert.equal(store.readContact("scope", newcomer, "observer").lastContactGeneration, 0);
     }
     store.close();
 

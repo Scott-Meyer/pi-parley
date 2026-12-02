@@ -604,18 +604,18 @@ export class CollaborationStateStore {
       state.acceptedBaselineTokens.delete(key);
       serialized = serializeEnvelope(state, revision, updatedAt);
     }
-    // Unaccepted delivery stages are sacrificed before accepted watermarks and
-    // generation counters when the configured byte bound is exhausted.
-    for (const key of oldestKeys(state.stagedBaselines)) {
+    // Delivery stages and contact watermarks go next, oldest first across both:
+    // a stage a delivery in flight still needs (the sender's and the receiver's
+    // from the same message) is newer than any idle watermark. Both are
+    // sacrificed before generation counters.
+    const stagesAndContacts = [
+      ...Array.from(state.stagedBaselines, ([key, record]) => ({ key, touchedAt: record.touchedAt, records: state.stagedBaselines as Map<string, unknown> })),
+      ...Array.from(state.contacts, ([key, record]) => ({ key, touchedAt: record.touchedAt, records: state.contacts as Map<string, unknown> })),
+    ].sort((left, right) => left.touchedAt - right.touchedAt || left.key.localeCompare(right.key));
+    for (const { key, records } of stagesAndContacts) {
       if (Buffer.byteLength(serialized, "utf8") <= this.maxSerializedBytes) break;
-      if (key === committed.stagedBaseline) continue;
-      state.stagedBaselines.delete(key);
-      serialized = serializeEnvelope(state, revision, updatedAt);
-    }
-    // Contact watermarks are intentionally sacrificed before generation counters.
-    for (const key of oldestKeys(state.contacts)) {
-      if (Buffer.byteLength(serialized, "utf8") <= this.maxSerializedBytes) break;
-      state.contacts.delete(key);
+      if (records === state.stagedBaselines && key === committed.stagedBaseline) continue;
+      records.delete(key);
       serialized = serializeEnvelope(state, revision, updatedAt);
     }
     // Keep the newest event hash for each surviving identity when possible, but
