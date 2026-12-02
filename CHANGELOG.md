@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.1 - 2026-12-01
+
+- The first message between two sessions is delivered on a long-running computer. Once the broker's record of who has talked to whom reached its size bound (it keeps each pair's last contact so it can tell a session its colleague compacted), every first message between two sessions failed: the sender read `E_DELIVERY_UNKNOWN` (`Client disconnected; delivery may have occurred`) with its name `awaiting broker confirmation`. Messages between sessions that had already talked were unaffected. Depending on timing the message was never delivered, or it was delivered but a reply to it failed with `E_REPLY_TARGET`. The broker now drops the oldest of those records to make room, and a record it can't keep after delivery no longer interrupts the sender. Restart the broker to pick this up.
+
 ## 1.9.0 - 2026-11-18
 
 - `broadcast` can name its group: `to` is a pattern over references (`flightdeck:*`, `build-vm:*`, `*`), `cwd` a directory, `app` a pattern over where sessions live (`Pi*`). A group reaches the sessions it names on any computer; without one, a broadcast stays on this computer as before.

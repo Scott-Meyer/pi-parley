@@ -1030,7 +1030,7 @@ import { dirname as dirname2, join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // broker/bundle.ts
-var bundledBuild = true ? JSON.parse('{"packageVersion":"1.9.0","sourceId":"3758e80c693f4f9cef3cb7611c0dd8affce1de092d3d422bda3a6d4686f40c54"}') : void 0;
+var bundledBuild = true ? JSON.parse('{"packageVersion":"1.9.1","sourceId":"8950d4cfb96a312d8c6515b244dec3615b2e8094904e77c459ae50f177d578a9"}') : void 0;
 
 // broker/build.ts
 function getBrokerBuildIdentity(extensionDir = join5(dirname2(fileURLToPath(import.meta.url)), "..")) {
@@ -1288,7 +1288,7 @@ var CollaborationStateStore = class {
       generation: observedPeerGeneration,
       touchedAt: this.nextTouchedAt(scope)
     });
-    this.persist(scope, candidate);
+    this.persist(scope, candidate, { stagedBaseline: tokenHash });
     if (!scope.state.stagedBaselines.has(tokenHash)) {
       throw new Error("Collaboration state bounds could not retain staged baseline");
     }
@@ -1319,7 +1319,7 @@ var CollaborationStateStore = class {
       generation: Math.max(previous?.generation ?? 0, staged.generation),
       touchedAt: this.nextTouchedAt(scope)
     });
-    this.persist(scope, candidate);
+    this.persist(scope, candidate, { acceptedBaselineToken: tokenHash });
     return true;
   }
   /** Synchronously persists any debounced accepted-contact updates in all loaded scopes. */
@@ -1449,7 +1449,7 @@ var CollaborationStateStore = class {
     this.clearContactFlushTimer(scope);
     this.persist(scope, scope.state);
   }
-  prune(source, revision, updatedAt) {
+  prune(source, revision, updatedAt, committed = {}) {
     const state = cloneState(source);
     const oldestAcceptedTokens = oldestKeys(state.acceptedBaselineTokens);
     while (state.acceptedBaselineTokens.size > this.maxContactEdges) {
@@ -1470,17 +1470,18 @@ var CollaborationStateStore = class {
     let serialized = serializeEnvelope(state, revision, updatedAt);
     for (const key of oldestKeys(state.acceptedBaselineTokens)) {
       if (Buffer.byteLength(serialized, "utf8") <= this.maxSerializedBytes) break;
+      if (key === committed.acceptedBaselineToken) continue;
       state.acceptedBaselineTokens.delete(key);
       serialized = serializeEnvelope(state, revision, updatedAt);
     }
-    for (const key of oldestKeys(state.stagedBaselines)) {
+    const stagesAndContacts = [
+      ...Array.from(state.stagedBaselines, ([key, record]) => ({ key, touchedAt: record.touchedAt, records: state.stagedBaselines })),
+      ...Array.from(state.contacts, ([key, record]) => ({ key, touchedAt: record.touchedAt, records: state.contacts }))
+    ].sort((left, right) => left.touchedAt - right.touchedAt || left.key.localeCompare(right.key));
+    for (const { key, records } of stagesAndContacts) {
       if (Buffer.byteLength(serialized, "utf8") <= this.maxSerializedBytes) break;
-      state.stagedBaselines.delete(key);
-      serialized = serializeEnvelope(state, revision, updatedAt);
-    }
-    for (const key of oldestKeys(state.contacts)) {
-      if (Buffer.byteLength(serialized, "utf8") <= this.maxSerializedBytes) break;
-      state.contacts.delete(key);
+      if (records === state.stagedBaselines && key === committed.stagedBaseline) continue;
+      records.delete(key);
       serialized = serializeEnvelope(state, revision, updatedAt);
     }
     for (const key of oldestKeys(state.identities)) {
@@ -1500,7 +1501,7 @@ var CollaborationStateStore = class {
     }
     return state;
   }
-  persist(scope, source) {
+  persist(scope, source, committed = {}) {
     const createsScopeFile = !scope.hasCommittedPrimary;
     if (!scope.hasCommittedPrimary) {
       const initialUpdatedAt = Date.now();
@@ -1512,7 +1513,7 @@ var CollaborationStateStore = class {
     const updatedAt = Date.now();
     const nextRevision = scope.revision + 1;
     if (!Number.isSafeInteger(nextRevision)) throw new RangeError("Collaboration state revision exhausted");
-    const candidate = this.prune(source, nextRevision, updatedAt);
+    const candidate = this.prune(source, nextRevision, updatedAt, committed);
     const serialized = serializeEnvelope(candidate, nextRevision, updatedAt);
     this.writeStateFileAtomically(scope.backupPath, serialized);
     this.writeStateFileAtomically(scope.statePath, serialized);
@@ -3566,14 +3567,22 @@ var ParleyBroker = class {
     );
     return { stagedBaselineToken };
   }
+  /** Runs after the message reached the receiver, so it must not throw: an
+   * escaping error closes the sender's connection, reports the delivered message
+   * as unknown, and skips its reply route. An uncommitted baseline only means
+   * the next contact counts as a first contact again. */
   finalizeSenderContact(plan, stagedBaselineToken) {
     if (!plan?.durableBaseline || !stagedBaselineToken) return;
-    if (!this.collaborationState.acceptStagedFirstContactBaseline(
-      plan.scopeId,
-      plan.observerSessionId,
-      stagedBaselineToken
-    )) {
-      throw new Error("Failed to commit first-contact collaboration baseline");
+    try {
+      if (!this.collaborationState.acceptStagedFirstContactBaseline(
+        plan.scopeId,
+        plan.observerSessionId,
+        stagedBaselineToken
+      )) {
+        console.error("First-contact collaboration baseline was no longer staged; not committed");
+      }
+    } catch (error) {
+      console.error("Failed to commit first-contact collaboration baseline:", error);
     }
   }
   start() {
