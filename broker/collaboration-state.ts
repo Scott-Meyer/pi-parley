@@ -170,6 +170,16 @@ function serializeEnvelope(state: StoredState, revision: number, updatedAt: numb
   return JSON.stringify(envelope);
 }
 
+/**
+ * The token a mutation is committing. Byte-bound pruning sacrifices older
+ * state around it; dropping the entry being written would make every new
+ * first contact fail once a scope reaches its bound.
+ */
+interface CommittedToken {
+  stagedBaseline?: string;
+  acceptedBaselineToken?: string;
+}
+
 function oldestKeys<T extends { touchedAt: number }>(records: Map<string, T>): string[] {
   return Array.from(records)
     .sort(([leftKey, left], [rightKey, right]) => left.touchedAt - right.touchedAt || leftKey.localeCompare(rightKey))
@@ -371,7 +381,7 @@ export class CollaborationStateStore {
       generation: observedPeerGeneration,
       touchedAt: this.nextTouchedAt(scope),
     });
-    this.persist(scope, candidate);
+    this.persist(scope, candidate, { stagedBaseline: tokenHash });
     if (!scope.state.stagedBaselines.has(tokenHash)) {
       throw new Error("Collaboration state bounds could not retain staged baseline");
     }
@@ -408,7 +418,7 @@ export class CollaborationStateStore {
       generation: Math.max(previous?.generation ?? 0, staged.generation),
       touchedAt: this.nextTouchedAt(scope),
     });
-    this.persist(scope, candidate);
+    this.persist(scope, candidate, { acceptedBaselineToken: tokenHash });
     return true;
   }
 
@@ -562,7 +572,7 @@ export class CollaborationStateStore {
     this.persist(scope, scope.state);
   }
 
-  private prune(source: StoredState, revision: number, updatedAt: number): StoredState {
+  private prune(source: StoredState, revision: number, updatedAt: number, committed: CommittedToken = {}): StoredState {
     const state = cloneState(source);
 
     const oldestAcceptedTokens = oldestKeys(state.acceptedBaselineTokens);
@@ -590,6 +600,7 @@ export class CollaborationStateStore {
     // watermarks, and generation counters when byte bounds are exhausted.
     for (const key of oldestKeys(state.acceptedBaselineTokens)) {
       if (Buffer.byteLength(serialized, "utf8") <= this.maxSerializedBytes) break;
+      if (key === committed.acceptedBaselineToken) continue;
       state.acceptedBaselineTokens.delete(key);
       serialized = serializeEnvelope(state, revision, updatedAt);
     }
@@ -597,6 +608,7 @@ export class CollaborationStateStore {
     // generation counters when the configured byte bound is exhausted.
     for (const key of oldestKeys(state.stagedBaselines)) {
       if (Buffer.byteLength(serialized, "utf8") <= this.maxSerializedBytes) break;
+      if (key === committed.stagedBaseline) continue;
       state.stagedBaselines.delete(key);
       serialized = serializeEnvelope(state, revision, updatedAt);
     }
@@ -629,7 +641,7 @@ export class CollaborationStateStore {
     return state;
   }
 
-  private persist(scope: ScopeState, source: StoredState): void {
+  private persist(scope: ScopeState, source: StoredState, committed: CommittedToken = {}): void {
     const createsScopeFile = !scope.hasCommittedPrimary;
     if (!scope.hasCommittedPrimary) {
       // Establish a committed revision-0 primary before staging the first real
@@ -644,7 +656,7 @@ export class CollaborationStateStore {
     const updatedAt = Date.now();
     const nextRevision = scope.revision + 1;
     if (!Number.isSafeInteger(nextRevision)) throw new RangeError("Collaboration state revision exhausted");
-    const candidate = this.prune(source, nextRevision, updatedAt);
+    const candidate = this.prune(source, nextRevision, updatedAt, committed);
     const serialized = serializeEnvelope(candidate, nextRevision, updatedAt);
 
     // Stage the candidate in backup first, then atomically rename primary as the

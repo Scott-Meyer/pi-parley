@@ -364,6 +364,36 @@ test("state remains bounded while retaining generations ahead of contact edges",
   }
 });
 
+// Regression: Mac broker, 2026-12-01. Once a long-lived scope filled its byte
+// bound with contact watermarks, staging pruned the new stage itself, so every
+// first message between two sessions failed and closed the sender's connection.
+test("a scope full of contact watermarks still admits new first contacts", () => {
+  const runtimeDir = temporaryRuntime();
+  const options = { contactFlushDelayMs: 0, maxSerializedBytes: 4_096 };
+  try {
+    const store = new CollaborationStateStore(runtimeDir, options);
+    // Far more watermarks than the byte bound holds, so the scope stays full.
+    for (let index = 0; index < 100; index += 1) {
+      store.recordAcceptedContact("scope", "observer", `peer-${index}`, 0, true);
+    }
+
+    for (const newcomer of ["newcomer-a", "newcomer-b", "newcomer-c"]) {
+      store.stageFirstContactBaseline("scope", "observer", newcomer, 0, `token-${newcomer}`);
+      assert.equal(store.acceptStagedFirstContactBaseline("scope", "observer", `token-${newcomer}`), true);
+      assert.equal(store.readContact("scope", "observer", newcomer).lastContactGeneration, 0);
+    }
+    store.close();
+
+    assert.ok(statSync(statePath(runtimeDir, "scope")).size <= options.maxSerializedBytes);
+    const restored = new CollaborationStateStore(runtimeDir, options);
+    assert.equal(restored.readContact("scope", "observer", "newcomer-c").lastContactGeneration, 0, "the newest contact is durable");
+    assert.equal(restored.readContact("scope", "observer", "peer-0").lastContactGeneration, undefined, "the oldest watermark made room");
+    restored.close();
+  } finally {
+    rmSync(runtimeDir, { recursive: true, force: true });
+  }
+});
+
 test("flooding one scope cannot evict another scope's generation or contact watermark", () => {
   const runtimeDir = temporaryRuntime();
   const options = {
