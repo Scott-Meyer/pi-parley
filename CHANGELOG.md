@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Parley loads again on Oh My Pi 19 (19.2.1 removed the Pi TUI import it used). `/parley` uses OMP's built-in session picker and message input, and OMP draws its own transcript cards. Pi keeps its existing UI. (Thanks @amodig.)
+- A pi-subagents child session never joins Parley: no tools, no connection, and it isn't listed. It belongs to the session that started it.
 
 ## 1.9.1 - 2026-12-01
 

@@ -1600,47 +1600,6 @@ test("broadcast reaches visible local sessions across working directories and re
   }
 });
 
-test("broadcast preserves subagent visibility instead of disclosing or messaging hidden sessions", { concurrency: false }, async () => {
-  const { planner, orchestrator, cleanup } = await setupClients();
-  const plannerMessages: Message[] = [];
-  const onPlannerMessage = (_from: SessionInfo, message: Message) => plannerMessages.push(message);
-  planner.on("message", onPlannerMessage);
-
-  try {
-    await withChildOrchestratorEnv({
-      orchestratorTarget: "orchestrator",
-      runId: "broadcast-acl-run",
-      agent: "worker",
-      index: "0",
-    }, async () => {
-      const { default: piParleyExtension } = await import("./index.ts");
-      const harness = createExtensionHarness("broadcast-acl-child");
-      try {
-        piParleyExtension(harness.pi as never);
-        await harness.emitLifecycle("session_start");
-        const supervisorReceived = once(orchestrator, "message") as Promise<[SessionInfo, Message]>;
-        const parleyTool = harness.tools.find((tool) => tool.name === "parley")!;
-        const result = await parleyTool.execute("broadcast-acl", {
-          action: "broadcast",
-          message: "Visible collaborators only",
-        }, new AbortController().signal, undefined, harness.ctx);
-
-        const [, supervisorMessage] = await supervisorReceived;
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        assert.equal(supervisorMessage.content.text, "Visible collaborators only");
-        assert.equal(plannerMessages.length, 0, "a restricted child must not reach or discover an unrelated main");
-        assert.equal(result.details?.recipientCount, 1);
-        assert.equal(result.details?.acceptedCount, 1);
-      } finally {
-        await harness.emitLifecycle("session_shutdown").catch(() => undefined);
-      }
-    });
-  } finally {
-    planner.off("message", onPlannerMessage);
-    await cleanup();
-  }
-});
-
 test("multi-target and broadcast sends reject ambiguous targeting and conversation-specific metadata", { concurrency: false }, async () => {
   const { planner, orchestrator, cleanup } = await setupClients();
   const { default: piParleyExtension } = await import("./index.ts");
@@ -2461,50 +2420,6 @@ test("obsolete toolVisibility config never hides or reveals the parley tool", { 
   });
 });
 
-test("contact supervisor tool renders reason and reply state", async () => {
-  const { default: piParleyExtension } = await import("./index.ts");
-
-  await withChildOrchestratorEnv({
-    orchestratorTarget: "orchestrator",
-    runId: "78f659a3",
-    agent: "worker",
-    index: "0",
-  }, () => {
-    const harness = createExtensionHarness();
-    piParleyExtension(harness.pi as never);
-    const supervisorTool = harness.tools.find((tool) => tool.name === "contact_supervisor")!;
-
-    assert.ok(supervisorTool.renderCall);
-    assert.ok(supervisorTool.renderResult);
-    assert.match(renderToText(supervisorTool.renderCall({
-      reason: "interview_request",
-      message: "Please answer these before I continue.",
-      interview: { title: "API migration", questions: [] },
-    }, renderTheme, {})), /contact_supervisor interview_request API migration\n {2}Please answer/);
-
-    const warningText = renderToText(supervisorTool.renderResult({
-      content: [{ type: "text", text: "Reply from supervisor:\nUse stable API" }],
-      details: { structuredReplyParseError: "reply JSON must include a responses array" },
-    }, { isPartial: false }, renderTheme, { isError: false }));
-    assert.match(warningText, /⚠ Reply from supervisor:\nUse stable API/);
-    assert.match(warningText, /Structured reply parse issue: reply JSON must include a responses array/);
-
-    const failureText = renderToText(supervisorTool.renderResult({
-      content: [{ type: "text", text: "Invalid reason" }],
-      details: { error: true },
-    }, { isPartial: false }, renderTheme, { isError: false }));
-    assert.match(failureText, /✗ Invalid reason/);
-
-    const invalidAnswer = renderToText(supervisorTool.renderResult({
-      content: [{ type: "text", text: "The received answer could not be validated" }],
-      details: { error: true, delivered: false, outcomeKnown: false, replyMessageId: "received-invalid-answer",
-        structuredReplyParseError: "reply JSON must include a responses array" },
-    }, { isPartial: false }, renderTheme, { isError: true }));
-    assert.match(invalidAnswer, /✗ The received answer could not be validated/);
-    assert.match(invalidAnswer, /Structured reply parse issue/);
-  });
-});
-
 test("hosts without compaction failure events do not publish stale compaction presence", { concurrency: false }, async () => {
   const { default: piParleyExtension } = await import("./index.ts");
   const { planner, cleanup } = await setupClients();
@@ -2629,13 +2544,7 @@ test("embedded presence-name policy covers ambient-first session publication, ol
   const resolutions: Array<{ candidate: string | undefined; kind: "session" | "advertised" }> = [];
 
   try {
-    await withChildOrchestratorEnv({
-      orchestratorTarget: "orchestrator",
-      orchestratorSessionId: orchestrator.sessionId ?? undefined,
-      runId: "presence-policy-run",
-      agent: "reviewer",
-      index: "0",
-    }, async () => {
+    await (async () => {
       const { registerParleyExtension } = await import("./extension.ts");
       // Model the ambient physical copy loading before the required app wrapper.
       registerParleyExtension(ambient.pi as never);
@@ -2684,7 +2593,7 @@ test("embedded presence-name policy covers ambient-first session publication, ol
       }, new AbortController().signal, undefined, ambient.ctx);
       assert.equal(rejected.details?.error, true);
       assert.match(rejected.content[0]?.text ?? "", /Action advertise is retired/);
-    });
+    })();
   } finally {
     await ambient.emitLifecycle("session_shutdown");
     await cleanup();
@@ -3010,40 +2919,6 @@ test("profile names fill unnamed sessions but never replace an explicit Pi name"
   } finally {
     await explicit.emitLifecycle("session_shutdown");
     await unnamed.emitLifecycle("session_shutdown");
-    await cleanup();
-  }
-});
-
-test("subagent advertising is retired and rejected", { concurrency: false }, async () => {
-  const { orchestrator, cleanup } = await setupClients();
-  const harness = createExtensionHarness("child-canonical", {
-    hasUI: true,
-    sessionId: "profile-subagent-child",
-  });
-
-  try {
-    await withChildOrchestratorEnv({
-      orchestratorTarget: "orchestrator",
-      orchestratorSessionId: orchestrator.sessionId ?? undefined,
-      runId: "profile-subagent-run",
-      agent: "reviewer",
-      index: "0",
-    }, async () => {
-      const { default: piParleyExtension } = await import("./index.ts");
-      piParleyExtension(harness.pi as never);
-      await harness.emitLifecycle("session_start");
-      const parleyTool = harness.tools.find((tool) => tool.name === "parley");
-      assert.ok(parleyTool);
-
-      const advertised = await parleyTool.execute("subagent-advertise", {
-        action: "advertise" as never,
-        name: "public-reviewer",
-      }, new AbortController().signal, undefined, harness.ctx);
-      assert.equal(advertised.details?.error, true);
-      assert.match(advertised.content[0]?.text ?? "", /Action advertise is retired/);
-    });
-  } finally {
-    await harness.emitLifecycle("session_shutdown");
     await cleanup();
   }
 });
@@ -3937,265 +3812,6 @@ test("Parley journal replay and model context ignore unrelated custom entry type
   }
 });
 
-test("supervisor tool registers only when child metadata is present", async () => {
-  const { default: piParleyExtension } = await import("./index.ts");
-
-  await withChildOrchestratorEnv({}, () => {
-    const harness = createExtensionHarness();
-    piParleyExtension(harness.pi as never);
-    assert.deepEqual(harness.tools.map((tool) => tool.name), ["parley"]);
-  });
-
-  await withChildOrchestratorEnv({
-    orchestratorTarget: "orchestrator",
-    runId: "78f659a3",
-    agent: "worker",
-    index: "0",
-    sessionName: "subagent-worker-78f659a3-1",
-  }, () => {
-    const harness = createExtensionHarness();
-    piParleyExtension(harness.pi as never);
-    assert.deepEqual(harness.tools.map((tool) => tool.name), ["contact_supervisor", "parley"]);
-    const supervisorTool = harness.tools.find((tool) => tool.name === "contact_supervisor");
-    assert.match(JSON.stringify(supervisorTool?.parameters), /interview_request/);
-    assert.match(JSON.stringify(supervisorTool?.parameters), /questions/);
-  });
-
-  await withChildOrchestratorEnv({
-    orchestratorTarget: "orchestrator",
-    runId: "78f659a3",
-    agent: "worker",
-    index: "0",
-    supervisorChannelDir: path.join(sharedHomeDir, "native-supervisor-channel"),
-  }, () => {
-    const harness = createExtensionHarness();
-    piParleyExtension(harness.pi as never);
-    assert.deepEqual(harness.tools.map((tool) => tool.name), ["parley"]);
-  });
-});
-
-test("child supervisor tool resolves target and includes run metadata", { concurrency: false }, async () => {
-  const { default: piParleyExtension } = await import("./index.ts");
-  const { orchestrator, cleanup } = await setupClients();
-
-  try {
-    await withChildOrchestratorEnv({
-      orchestratorTarget: "orchestrator",
-      runId: "78f659a3",
-      agent: "worker",
-      index: "0",
-      sessionName: "subagent-worker-78f659a3-1",
-    }, async () => {
-      const harness = createExtensionHarness("subagent-worker-78f659a3-1");
-      piParleyExtension(harness.pi as never);
-      await harness.emitLifecycle("session_start");
-
-      const supervisorTool = harness.tools.find((tool) => tool.name === "contact_supervisor")!;
-
-      const askReceived = once(orchestrator, "message") as Promise<[SessionInfo, Message]>;
-      const askResultPromise = supervisorTool.execute("ask-1", { reason: "need_decision", message: "Which API should I use?" }, new AbortController().signal, undefined, harness.ctx);
-      const [askFrom, askMessage] = await askReceived;
-      assert.equal(askMessage.expectsReply, true);
-      assert.match(askMessage.content.text, /Subagent needs a supervisor decision/);
-      assert.match(askMessage.content.text, /Run: 78f659a3/);
-      assert.match(askMessage.content.text, /Agent: worker/);
-      assert.match(askMessage.content.text, /Child index: 0/);
-      assert.match(askMessage.content.text, /Which API should I use\?/);
-
-      const reply = await orchestrator.send(askFrom.id, { text: "Use the stable API.", replyTo: askMessage.id });
-      assert.equal(reply.delivered, true);
-      const askResult = await askResultPromise;
-      assert.notEqual(askResult.details?.error, true);
-      assert.match(askResult.content[0]?.text ?? "", /Use the stable API/);
-      assert.doesNotMatch(askResult.content[0]?.text ?? "", /context/i, "nothing about anyone's context");
-
-      const updateReceived = once(orchestrator, "message") as Promise<[SessionInfo, Message]>;
-      const updateResult = await supervisorTool.execute("update-1", { reason: "progress_update", message: "Found a schema mismatch." }, new AbortController().signal, undefined, harness.ctx);
-      const [_updateFrom, updateMessage] = await updateReceived;
-      assert.equal(updateMessage.expectsReply, undefined);
-      assert.match(updateMessage.content.text, /Subagent progress update/);
-      assert.match(updateMessage.content.text, /Run: 78f659a3/);
-      assert.match(updateMessage.content.text, /Agent: worker/);
-      assert.match(updateMessage.content.text, /Found a schema mismatch/);
-      assert.notEqual(updateResult.details?.error, true);
-      assert.doesNotMatch(updateResult.content[0]?.text ?? "", /compacted context/i);
-
-      const interviewReceived = once(orchestrator, "message") as Promise<[SessionInfo, Message]>;
-      const interview = {
-        title: "API migration choices",
-        description: "Choose the implementation path before edits continue.",
-        questions: [
-          { id: "context", type: "info", question: "Migration context", context: "Use the existing auth boundary." },
-          { id: "api", type: "single", question: "Which API should I target?", options: [" Stable API ", "Experimental API"] },
-          { id: "notes", type: "text", question: "Any constraints to preserve?" },
-        ],
-      };
-      const interviewResultPromise = supervisorTool.execute("interview-1", {
-        reason: "interview_request",
-        message: "Please answer both so I can continue safely.",
-        interview,
-      }, new AbortController().signal, undefined, harness.ctx);
-      const [interviewFrom, interviewMessage] = await interviewReceived;
-      assert.equal(interviewMessage.expectsReply, true);
-      assert.match(interviewMessage.content.text, /Subagent requests a structured supervisor interview/);
-      assert.match(interviewMessage.content.text, /Interview: API migration choices/);
-      assert.match(interviewMessage.content.text, /\[context\] \(info\) Migration context/);
-      assert.match(interviewMessage.content.text, /\[api\] \(single\) Which API should I target\?/);
-      assert.match(interviewMessage.content.text, / {3}- Stable API/);
-      assert.match(interviewMessage.content.text, /\[notes\] \(text\) Any constraints to preserve\?/);
-      assert.match(interviewMessage.content.text, /"responses"/);
-      assert.doesNotMatch(interviewMessage.content.text, /"id": "context"/);
-
-      const structuredReply = {
-        responses: [
-          { id: "api", value: "Stable API" },
-          { id: "notes", value: "Keep the public error shape unchanged." },
-        ],
-      };
-      const interviewReply = await orchestrator.send(interviewFrom.id, {
-        text: `\`\`\`json\n${JSON.stringify(structuredReply, null, 2)}\n\`\`\``,
-        replyTo: interviewMessage.id,
-      });
-      assert.equal(interviewReply.delivered, true);
-      const interviewResult = await interviewResultPromise;
-      assert.notEqual(interviewResult.details?.error, true);
-      assert.match(interviewResult.content[0]?.text ?? "", /Stable API/);
-      assert.deepEqual(interviewResult.details?.structuredReply, structuredReply);
-
-      const invalidReplyReceived = once(orchestrator, "message") as Promise<[SessionInfo, Message]>;
-      const invalidReplyResultPromise = supervisorTool.execute("interview-invalid-reply", {
-        reason: "interview_request",
-        interview,
-      }, new AbortController().signal, undefined, harness.ctx);
-      const [invalidReplyFrom, invalidReplyMessage] = await invalidReplyReceived;
-      const invalidReply = await orchestrator.send(invalidReplyFrom.id, {
-        text: '{"responses":[{"id":"api","value":"Removed API"}]}',
-        replyTo: invalidReplyMessage.id,
-      });
-      assert.equal(invalidReply.delivered, true);
-      const invalidReplyResult = await invalidReplyResultPromise;
-      assert.equal(invalidReplyResult.details?.error, true);
-      assert.equal(invalidReplyResult.details?.structuredReply, undefined);
-      assert.match(modelText(invalidReplyResult), /must match one of the question options/);
-      assert.match(modelText(invalidReplyResult), /Removed API/, "the invalid answer is preserved for recovery, not reported as a successful interview");
-
-      await harness.emitLifecycle("session_shutdown");
-    });
-  } finally {
-    await cleanup();
-  }
-});
-
-test("child supervisor tool uses stable supervisor ID when names are duplicated", { concurrency: false }, async () => {
-  const { orchestrator, cleanup } = await setupClients();
-  const duplicate = new ParleyClient();
-
-  try {
-    await duplicate.connect({
-      name: "orchestrator",
-      cwd: repoDir,
-      model: "test-model",
-      pid: process.pid,
-      startedAt: Date.now(),
-      lastActivity: Date.now(),
-    }, "duplicate-orchestrator-id");
-
-    await withChildOrchestratorEnv({
-      orchestratorTarget: "orchestrator",
-      orchestratorSessionId: orchestrator.sessionId!,
-      runId: "78f659a3",
-      agent: "worker",
-      index: "0",
-    }, async () => {
-      const { default: piParleyExtension } = await import("./index.ts");
-      const harness = createExtensionHarness("duplicate-name-child");
-      piParleyExtension(harness.pi as never);
-      await harness.emitLifecycle("session_start");
-      const supervisorTool = harness.tools.find((tool) => tool.name === "contact_supervisor")!;
-
-      const received = once(orchestrator, "message") as Promise<[SessionInfo, Message]>;
-      const result = await supervisorTool.execute("update-duplicate", { reason: "progress_update", message: "Stable ID route." }, new AbortController().signal, undefined, harness.ctx);
-      const [, message] = await received;
-      assert.notEqual(result.details?.error, true);
-      assert.match(message.content.text, /Stable ID route/);
-      await harness.emitLifecycle("session_shutdown");
-    });
-  } finally {
-    await duplicate.disconnect().catch(() => undefined);
-    await cleanup();
-  }
-});
-
-test("child supervisor tool rejects invalid reasons and interview payloads", async () => {
-  const { default: piParleyExtension } = await import("./index.ts");
-
-  await withChildOrchestratorEnv({
-    orchestratorTarget: "orchestrator",
-    runId: "78f659a3",
-    agent: "worker",
-    index: "0",
-  }, async () => {
-    const harness = createExtensionHarness();
-    piParleyExtension(harness.pi as never);
-    const supervisorTool = harness.tools.find((tool) => tool.name === "contact_supervisor")!;
-    const result = await supervisorTool.execute("invalid-1", { reason: "done", message: "Finished." }, new AbortController().signal, undefined, harness.ctx);
-    assert.equal(result.details?.error, true);
-    assert.match(result.content[0]?.text ?? "", /Invalid reason/);
-
-    const missingMessageResult = await supervisorTool.execute("invalid-message", { reason: "need_decision" }, new AbortController().signal, undefined, harness.ctx);
-    assert.equal(missingMessageResult.details?.error, true);
-    assert.match(missingMessageResult.content[0]?.text ?? "", /Missing 'message'/);
-
-    const invalidInterviewResult = await supervisorTool.execute("invalid-interview", { reason: "interview_request", interview: { title: "Bad" } }, new AbortController().signal, undefined, harness.ctx);
-    assert.equal(invalidInterviewResult.details?.error, true);
-    assert.match(invalidInterviewResult.content[0]?.text ?? "", /interview\.questions must be a non-empty array/);
-
-    const invalidInfoOptionsResult = await supervisorTool.execute("invalid-info-options", {
-      reason: "interview_request",
-      interview: {
-        questions: [{ id: "context", type: "info", question: "Context", options: ["Not an answer"] }],
-      },
-    }, new AbortController().signal, undefined, harness.ctx);
-    assert.equal(invalidInfoOptionsResult.details?.error, true);
-    assert.match(invalidInfoOptionsResult.content[0]?.text ?? "", /options is only valid for single and multi questions/);
-  });
-});
-
-test("child supervisor blocking requests fail fast when the supervisor is disconnected", { concurrency: false }, async () => {
-  const { default: piParleyExtension } = await import("./index.ts");
-  const { cleanup } = await setupClients();
-
-  try {
-    await withChildOrchestratorEnv({
-      orchestratorTarget: "missing-orchestrator",
-      runId: "78f659a3",
-      agent: "worker",
-      index: "0",
-    }, async () => {
-      const harness = createExtensionHarness();
-      piParleyExtension(harness.pi as never);
-      await harness.emitLifecycle("session_start");
-      const supervisorTool = harness.tools.find((tool) => tool.name === "contact_supervisor")!;
-      const updateResult = await supervisorTool.execute("update-1", { reason: "progress_update", message: "Blocked." }, new AbortController().signal, undefined, harness.ctx);
-      assert.equal(updateResult.details?.delivered, false);
-      assert.match(updateResult.content[0]?.text ?? "", /Session not found/);
-      assert.equal(updateResult.details?.reason, "Session not found");
-
-      const askResult = await supervisorTool.execute("ask-1", { reason: "need_decision", message: "Which path?" }, new AbortController().signal, undefined, harness.ctx);
-      assert.equal(askResult.details?.error, true);
-      assert.match(askResult.content[0]?.text ?? "", /not (?:currently )?connected/);
-
-      const secondAskResult = await supervisorTool.execute("ask-2", { reason: "need_decision", message: "Still blocked." }, new AbortController().signal, undefined, harness.ctx);
-      assert.equal(secondAskResult.details?.error, true);
-      assert.match(secondAskResult.content[0]?.text ?? "", /not (?:currently )?connected/);
-      assert.doesNotMatch(secondAskResult.content[0]?.text ?? "", /Already waiting/);
-      await harness.emitLifecycle("session_shutdown");
-    });
-  } finally {
-    await cleanup();
-  }
-});
-
 test("regular parley asks fail safely when started concurrently", { concurrency: false }, async () => {
   const { default: piParleyExtension } = await import("./index.ts");
   const { orchestrator, cleanup } = await setupClients();
@@ -4443,48 +4059,6 @@ test("regular parley ask cancellation withdraws the request without preventing r
     });
     assert.equal(reverseAsk.delivered, true);
     await harness.emitLifecycle("session_shutdown");
-  } finally {
-    await cleanup();
-  }
-});
-
-test("child supervisor tool clears reply waiter when cancelled", { concurrency: false }, async () => {
-  const { default: piParleyExtension } = await import("./index.ts");
-  const { orchestrator, cleanup } = await setupClients();
-
-  try {
-    await withChildOrchestratorEnv({
-      orchestratorTarget: "orchestrator",
-      runId: "78f659a3",
-      agent: "worker",
-      index: "0",
-      sessionName: "subagent-worker-78f659a3-1",
-    }, async () => {
-      const harness = createExtensionHarness("subagent-worker-78f659a3-1");
-      piParleyExtension(harness.pi as never);
-      await harness.emitLifecycle("session_start");
-      const supervisorTool = harness.tools.find((tool) => tool.name === "contact_supervisor")!;
-
-      const controller = new AbortController();
-      const cancelledMessage = once(orchestrator, "message") as Promise<[SessionInfo, Message]>;
-      const cancelledResultPromise = supervisorTool.execute("ask-cancelled", { reason: "need_decision", message: "Should I continue?" }, controller.signal, undefined, harness.ctx);
-      await cancelledMessage;
-      controller.abort();
-      const cancelledResult = await cancelledResultPromise;
-      assert.equal(cancelledResult.details?.error, true);
-      assert.match(cancelledResult.content[0]?.text ?? "", /Cancelled/);
-
-      const nextMessage = once(orchestrator, "message") as Promise<[SessionInfo, Message]>;
-      const nextResultPromise = supervisorTool.execute("ask-next", { reason: "need_decision", message: "Can I ask again?" }, new AbortController().signal, undefined, harness.ctx);
-      const [from, message] = await nextMessage;
-      assert.match(message.content.text, /Can I ask again/);
-      const reply = await orchestrator.send(from.id, { text: "Yes.", replyTo: message.id });
-      assert.equal(reply.delivered, true);
-      const nextResult = await nextResultPromise;
-      assert.notEqual(nextResult.details?.error, true);
-      assert.match(nextResult.content[0]?.text ?? "", /Yes\./);
-      await harness.emitLifecycle("session_shutdown");
-    });
   } finally {
     await cleanup();
   }
@@ -5688,52 +5262,6 @@ test("confirmSend gates an ordinary notification; declining preserves the pendin
       await cleanup();
     }
   });
-});
-
-test("contact_supervisor progress_update leaves a pending ask open for an explicit reply", { concurrency: false }, async () => {
-  const { orchestrator, cleanup } = await setupClients();
-
-  try {
-    await withChildOrchestratorEnv({
-      orchestratorTarget: "orchestrator",
-      runId: "aa11bb22",
-      agent: "worker",
-      index: "0",
-      sessionName: "subagent-worker-aa11bb22-1",
-    }, async () => {
-      const { default: piParleyExtension } = await import("./index.ts");
-      const harness = createExtensionHarness("subagent-worker-aa11bb22-1");
-      piParleyExtension(harness.pi as never);
-      await harness.emitLifecycle("session_start");
-      const worker = await waitForSessionByName(orchestrator, "subagent-worker-aa11bb22-1");
-
-      const askId = "boundary-ask-1";
-      assert.equal((await orchestrator.send(worker.id, { messageId: askId, text: "Any blockers?", expectsReply: true })).delivered, true);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      const supervisorTool = harness.tools.find((tool) => tool.name === "contact_supervisor")!;
-      const updateReceived = once(orchestrator, "message") as Promise<[SessionInfo, Message]>;
-      const updateResult = await supervisorTool.execute("update-1", { reason: "progress_update", message: "Still working." }, new AbortController().signal, undefined, harness.ctx);
-      const [, updateMessage] = await updateReceived;
-      assert.notEqual(updateResult.details?.error, true);
-      assert.equal(updateMessage.replyTo, undefined);
-
-      const parleyTool = harness.tools.find((tool) => tool.name === "parley")!;
-      const pendingAfterUpdate = await parleyTool.execute("pending-after-update", { action: "pending" }, new AbortController().signal, undefined, harness.ctx);
-      assert.ok(mentions(pendingAfterUpdate.content[0]?.text ?? "", harness.referenceFor(askId)));
-
-      const replyReceived = waitForReply(orchestrator, askId);
-      const replyId = pendingMessageId(modelText(pendingAfterUpdate), "Any blockers?");
-      const sendResult = await parleyTool.execute("reply-after-update", { action: "reply", replyTo: replyId, message: "No blockers." }, new AbortController().signal, undefined, harness.ctx);
-      assert.match(modelText(sendResult), /Reply sent/);
-      const reply = await replyReceived;
-      assert.equal(reply.message.replyTo, askId);
-
-      await harness.emitLifecycle("session_shutdown");
-    });
-  } finally {
-    await cleanup();
-  }
 });
 
 test("parley ask fails fast when the target is not currently connected", { concurrency: false }, async () => {

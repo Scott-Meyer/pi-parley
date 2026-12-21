@@ -892,12 +892,21 @@ function configureParleyExtension(
   configuration.resolvePresenceName = resolver;
 }
 
+/** A pi-subagents child session: the background runner process sets
+ * PI_SUBAGENT_CHILD=1; older pi-subagents forks set PI_SUBAGENT_CHILD_AGENT.
+ * Subagents belong to the session that delegated them, not to Parley, so a
+ * child never joins: no broker connection, no tools, no presence. */
+export function isSubagentChildSession(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.PI_SUBAGENT_CHILD === "1" || Boolean(env[SUBAGENT_CHILD_AGENT_ENV]?.trim());
+}
+
 /** Register Parley once in one Pi extension runtime.
  *
  * Every ExtensionAPI created by the same Pi runtime shares its event bus. That
  * bus is the identity boundary, so an app-owned wrapper and an ambient package
  * cannot install duplicate clients, tools, or lifecycle handlers. */
 export function registerParleyExtension(pi: ExtensionAPI, ui: ParleyUI, options?: ParleyExtensionOptions): void {
+  if (isSubagentChildSession()) return;
   const normalizedOptions = normalizeParleyExtensionOptions(options);
   // Pi creates a different ExtensionAPI facade (and jiti may create a separate
   // module realm) for every extension path. Their facades still route through

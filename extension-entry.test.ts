@@ -127,3 +127,20 @@ test("the packaged actor entry is explicit, runtime-idempotent, and re-arms afte
     rmSync(agentDir, { recursive: true, force: true });
   }
 });
+
+test("a pi-subagents child session never joins Parley: no tools, no presence", async () => {
+  for (const [key, value] of [["PI_SUBAGENT_CHILD", "1"], ["PI_SUBAGENT_CHILD_AGENT", "worker"]] as const) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    try {
+      const harness = createExtensionHarness("subagent-child", { sessionId: `subagent-child-${key}` });
+      extension(harness.pi as never);
+      assert.equal(harness.tools.length, 0, `${key}=${value} must register no Parley tools`);
+      await harness.emitLifecycle("session_start");
+      await harness.emitLifecycle("session_shutdown");
+    } finally {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    }
+  }
+});
