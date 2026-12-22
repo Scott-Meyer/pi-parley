@@ -100,6 +100,28 @@ interface ParleyExtensionConfiguration {
   answerOnDelivery?: boolean;
 }
 
+const PARLEY_ACTIONS = ["list", "list-cwd", "send", "broadcast", "ask", "reply", "pending", "status", "cancel", "rename", "read", "label", "link", "unlink"] as const;
+
+/** Names models reach for, and the field they mean. */
+const FIELD_MEANT: Readonly<Record<string, string>> = {
+  text: "message", content: "message", body: "message", question: "message", answer: "message", reply: "message",
+  recipient: "to", target: "to", session: "to", peer: "to", inreplyto: "replyTo", wait: "blocking",
+};
+
+/** Says which fields a call used that the tool doesn't have, or undefined. Hosts pass them on
+ * unchecked; dropping one could send something other than what the model said it was sending. */
+function unknownFields(params: Record<string, unknown>, known: readonly string[]): string | undefined {
+  const plain = (field: string) => field.toLowerCase().replace(/[^a-z]/g, "");
+  // Models that fill every field in may leave an empty one of their own.
+  const unknown = Object.keys(params).filter((field) => !known.includes(field) && params[field] !== undefined && params[field] !== null);
+  if (unknown.length === 0) return undefined;
+  const words = unknown.map((field) => {
+    const meant = known.find((name) => plain(name) === plain(field)) ?? FIELD_MEANT[plain(field)];
+    return meant && known.includes(meant) ? `'${field}' (use '${meant}')` : `'${field}'`;
+  });
+  return `parley has no ${words.join(", ")} field${unknown.length > 1 ? "s" : ""}.`;
+}
+
 /** Where a session runs: the terminal-like place it lives in, if any. */
 export function sessionPlace(env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (env.FLIGHTDECK_TAB_ID?.trim() || env.FLIGHTDECK_PANE_ID?.trim()) return "FlightDeck";
@@ -3969,6 +3991,84 @@ function installParleyExtension(
     return `${addressed} is not currently reachable. A different session, ${successor}, now uses that name; address ${successor} explicitly if you mean it. Parley did not redirect this.${queued}`;
   }
 
+  const parleyToolParameters = {
+    action: StringEnum(PARLEY_ACTIONS, {
+      description: "Parley operation.",
+    }),
+    profile: Type.Optional(Type.Object({
+      name: Type.Optional(Type.String({
+        description: "Name for an unnamed or profile-managed session; does not replace a user-set name.",
+      })),
+      description: Type.Optional(Type.Union([
+        Type.String(),
+        Type.Null(),
+      ], {
+        description: "Current focus (5-9 words). A new description replaces the old one. Display metadata, not routing identity.",
+      })),
+    }, {
+      description: "Optional self-profile update.",
+    })),
+    to: Type.Optional(Type.String({
+      description: "One session, by the reference shown in list, receipts, or messages. For send/ask with cwd, omit to target the sole live session in that cwd or the newly opened project-pane session. For 'reply', narrows which sender you are answering. For 'broadcast', a pattern over references, where * matches anything: flightdeck:* (that workspace here), build-vm:* (everyone on that computer), * (everyone visible, every computer).",
+    })),
+    targets: Type.Optional(Type.Array(Type.String(), {
+      maxItems: MAX_EXPLICIT_SEND_TARGETS,
+      description: "For 'send', several session references. Each receives an independent message and outcome; with 'to' as well, everyone named is included. Not combined with cwd targeting, replyTo, supersedes, or retryOf. Ignored by other actions.",
+    })),
+    message: Type.Optional(Type.String({
+      description: "Message to send (for 'send', 'broadcast', 'ask', or 'reply' action)",
+    })),
+    attachments: Type.Optional(Type.Array(Type.Object({
+      type: StringEnum(["file", "snippet", "context"] as const),
+      name: Type.String(),
+      content: Type.String(),
+      language: Type.Optional(Type.String()),
+    }), { description: "Inline text snapshots; no files are created in the receiving workspace." })),
+    replyTo: Type.Optional(Type.String({
+      description: "Message reference (like #12) to reply to, for threading or answering an ask.",
+    })),
+    messageId: Type.Optional(Type.String({
+      description: "Message reference (like #12) for read, cancel, or label.",
+    })),
+    label: Type.Optional(Type.String({
+      description: "A one-word local name for a message, like review or notes. With 'label', names the existing message in messageId; with send or ask, names the new message. Usable anywhere a message reference is.",
+    })),
+    supersedes: Type.Optional(Type.String({
+      description: "Reference of your earlier send/ask that this one replaces. Only works for the same sender and receiver.",
+    })),
+    retryOf: Type.Optional(Type.String({
+      description: "Reference of an earlier send/ask this is a user-authored retry of. A retry is always a new message with its own reference.",
+    })),
+    cwd: Type.Optional(Type.String({
+      description: "Working directory filter for 'list-cwd'. For send/ask, scopes target lookup to that directory; omit 'to' to target the sole live peer there. For 'broadcast', only sessions in that directory. Absolute, or relative to the current session's cwd; '.' means the current cwd.",
+    })),
+    app: Type.Optional(Type.String({
+      description: "For 'broadcast', only sessions living in matching apps, a pattern over the app shown in list where * matches anything: Pi*, Claude*, Codex*.",
+    })),
+    blocking: Type.Optional(Type.Boolean({
+      description: "For 'ask', true waits for the answer in this tool call (default); false returns immediately and delivers the answer as an incoming message.",
+    })),
+    openProjectPaneIfMissing: Type.Optional(Type.Boolean({
+      description: "For send/ask with cwd, launch Pi in that project through a registered generic project launcher when no matching live session exists.",
+    })),
+    focus: Type.Optional(Type.Boolean({
+      description: "For openProjectPaneIfMissing, focus the new terminal when the launcher supports it. Defaults to true.",
+    })),
+    name: Type.Optional(Type.String({
+      description: "Canonical self-name for 'rename'.",
+    })),
+    host: Type.Optional(Type.String({
+      description: "For link/unlink: another computer, as you'd give it to ssh (an alias, user@host, optionally -p/-l/-i/-J).",
+    })),
+    recheck: Type.Optional(Type.Boolean({
+      description: "For link: check again now.",
+    })),
+    discover: Type.Optional(Type.Boolean({
+      description: "For link: turn automatic linking of computers this one has ssh connections to on or off.",
+    })),
+  };
+  const parleyToolSchema = Type.Object(parleyToolParameters);
+
   registerTool(defineTool({
     name: PARLEY_TOOL_NAME,
     label: "Parley",
@@ -3993,82 +4093,7 @@ Sessions and messages are named the way people would name them: a session by its
       "Parley messages can wake colleagues; broadcasts reach every visible local peer.",
     ],
 
-    parameters: Type.Object({
-      action: StringEnum(["list", "list-cwd", "send", "broadcast", "ask", "reply", "pending", "status", "cancel", "rename", "read", "label", "link", "unlink"] as const, {
-        description: "Parley operation.",
-      }),
-      profile: Type.Optional(Type.Object({
-        name: Type.Optional(Type.String({
-          description: "Name for an unnamed or profile-managed session; does not replace a user-set name.",
-        })),
-        description: Type.Optional(Type.Union([
-          Type.String(),
-          Type.Null(),
-        ], {
-          description: "Current focus (5-9 words). A new description replaces the old one. Display metadata, not routing identity.",
-        })),
-      }, {
-        description: "Optional self-profile update.",
-      })),
-      to: Type.Optional(Type.String({
-        description: "One session, by the reference shown in list, receipts, or messages. For send/ask with cwd, omit to target the sole live session in that cwd or the newly opened project-pane session. For 'reply', narrows which sender you are answering. For 'broadcast', a pattern over references, where * matches anything: flightdeck:* (that workspace here), build-vm:* (everyone on that computer), * (everyone visible, every computer).",
-      })),
-      targets: Type.Optional(Type.Array(Type.String(), {
-        maxItems: MAX_EXPLICIT_SEND_TARGETS,
-        description: "For 'send', several session references. Each receives an independent message and outcome; with 'to' as well, everyone named is included. Not combined with cwd targeting, replyTo, supersedes, or retryOf. Ignored by other actions.",
-      })),
-      message: Type.Optional(Type.String({
-        description: "Message to send (for 'send', 'broadcast', 'ask', or 'reply' action)",
-      })),
-      attachments: Type.Optional(Type.Array(Type.Object({
-        type: StringEnum(["file", "snippet", "context"] as const),
-        name: Type.String(),
-        content: Type.String(),
-        language: Type.Optional(Type.String()),
-      }), { description: "Inline text snapshots; no files are created in the receiving workspace." })),
-      replyTo: Type.Optional(Type.String({
-        description: "Message reference (like #12) to reply to, for threading or answering an ask.",
-      })),
-      messageId: Type.Optional(Type.String({
-        description: "Message reference (like #12) for read, cancel, or label.",
-      })),
-      label: Type.Optional(Type.String({
-        description: "A one-word local name for a message, like review or notes. With 'label', names the existing message in messageId; with send or ask, names the new message. Usable anywhere a message reference is.",
-      })),
-      supersedes: Type.Optional(Type.String({
-        description: "Reference of your earlier send/ask that this one replaces. Only works for the same sender and receiver.",
-      })),
-      retryOf: Type.Optional(Type.String({
-        description: "Reference of an earlier send/ask this is a user-authored retry of. A retry is always a new message with its own reference.",
-      })),
-      cwd: Type.Optional(Type.String({
-        description: "Working directory filter for 'list-cwd'. For send/ask, scopes target lookup to that directory; omit 'to' to target the sole live peer there. For 'broadcast', only sessions in that directory. Absolute, or relative to the current session's cwd; '.' means the current cwd.",
-      })),
-      app: Type.Optional(Type.String({
-        description: "For 'broadcast', only sessions living in matching apps, a pattern over the app shown in list where * matches anything: Pi*, Claude*, Codex*.",
-      })),
-      blocking: Type.Optional(Type.Boolean({
-        description: "For 'ask', true waits for the answer in this tool call (default); false returns immediately and delivers the answer as an incoming message.",
-      })),
-      openProjectPaneIfMissing: Type.Optional(Type.Boolean({
-        description: "For send/ask with cwd, launch Pi in that project through a registered generic project launcher when no matching live session exists.",
-      })),
-      focus: Type.Optional(Type.Boolean({
-        description: "For openProjectPaneIfMissing, focus the new terminal when the launcher supports it. Defaults to true.",
-      })),
-      name: Type.Optional(Type.String({
-        description: "Canonical self-name for 'rename'.",
-      })),
-      host: Type.Optional(Type.String({
-        description: "For link/unlink: another computer, as you'd give it to ssh (an alias, user@host, optionally -p/-l/-i/-J).",
-      })),
-      recheck: Type.Optional(Type.Boolean({
-        description: "For link: check again now.",
-      })),
-      discover: Type.Optional(Type.Boolean({
-        description: "For link: turn automatic linking of computers this one has ssh connections to on or off.",
-      })),
-    }),
+    parameters: parleyToolSchema,
 
     async execute(_toolCallId, modelParams, _signal, _onUpdate, ctx) {
       const actionGeneration = runtimeGeneration;
@@ -4079,6 +4104,10 @@ Sessions and messages are named the way people would name them: a session by its
       const sentTo = modelParams.to;
       const sentTargets = modelParams.targets;
       modelParams = withoutPlaceholders(modelParams);
+      const notUnderstood = unknownFields(modelParams, Object.keys(parleyToolParameters));
+      if (notUnderstood) {
+        return attachSelfProfile(presentToolResult({ content: [{ type: "text" as const, text: `${notUnderstood} Nothing was done.` }], details: { error: true } }, { book }));
+      }
       // targets outside send is dropped; say so, in case it was meant rather than filler.
       const ignoredTargets = modelParams.action !== "send" && Array.isArray(sentTargets) && modelParams.targets === undefined
         && sentTargets.some((target) => typeof target === "string" && target.trim()

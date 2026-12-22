@@ -367,3 +367,23 @@ test("a message the host took isn't offered again in this process when its histo
     await cleanup();
   }
 });
+
+test("a call with a field the tool doesn't have sends nothing and says which field was meant", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
+  const { host, listed, inbox, cleanup } = app();
+  try {
+    const alpha = await host("alpha", { env: {} });
+    const beta = await host("beta", { env: {} });
+    await alpha.begin("alpha-session"); await beta.begin("beta-session");
+    await eventually(async () => rows(await listed(alpha), "beta") === 1, "alpha sees beta");
+    const refused = await alpha.call({ action: "send", to: "beta", message: "#1", text: "the real answer" });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /'text' \(use 'message'\).*Nothing was done/);
+    // A model that fills in every field may add an empty one of its own.
+    assert.equal((await alpha.call({ action: "send", to: "beta", message: "the real answer", note: "" })).isError, false);
+    await eventually(() => inbox("beta").length > 0, "the corrected call arrives");
+    assert.equal(inbox("beta").length, 1);
+    assert.match(inbox("beta")[0]!.text, /the real answer/);
+  } finally {
+    await cleanup();
+  }
+});
