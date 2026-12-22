@@ -3,6 +3,7 @@
 // while links are configured, so the keeper runs while sessions do and the
 // person hears when a computer becomes linked.
 import { connectLinkKeeper, describeLinks, linksConfigured, type LinkCommand, type LinkKeeperConnection } from "./client.ts";
+import { parseAgentDestination } from "./ssh.ts";
 import type { LinkHostStatus, LinkStatus } from "./protocol.ts";
 
 export interface LinkToolParams {
@@ -94,6 +95,9 @@ export class SessionLinks {
     if (params.action === "unlink") {
       if (!host) return Promise.resolve({ ok: false, text: "unlink needs host." });
       return this.run({ type: "remove", destination: host });
+    }
+    if (host && !params.recheck && !parseAgentDestination(host)) {
+      return Promise.resolve({ ok: false, text: "link takes an ssh alias or user@host, with -p, -l, -i, -J, -4 or -6 if needed. For other ssh settings, the person can put them under an alias in ~/.ssh/config, or use /parley link add. Nothing was linked." });
     }
     return (async () => {
       let last: LinkOutcome | undefined;

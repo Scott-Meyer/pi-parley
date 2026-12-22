@@ -4056,7 +4056,7 @@ Sessions and messages are named the way people would name them: a session by its
         description: "Canonical self-name for 'rename'.",
       })),
       host: Type.Optional(Type.String({
-        description: "For link/unlink: another computer, as you'd give it to ssh (an alias, user@host, optionally -p/-l/-i/-J/-F/-o).",
+        description: "For link/unlink: another computer, as you'd give it to ssh (an alias, user@host, optionally -p/-l/-i/-J).",
       })),
       recheck: Type.Optional(Type.Boolean({
         description: "For link: check again now.",

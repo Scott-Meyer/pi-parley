@@ -4,6 +4,7 @@
 
 - On macOS, the broker's process lock no longer needs the `fs-native-extensions` addon: `open(2)` takes the same lock. An application whose runtime only loads libraries signed by its own developer couldn't start a broker before. Earlier versions and this one keep each other out.
 - A session on a computer that remembers links no longer brings down its process when the link keeper can't be started (no `node` on the PATH, or an application that doesn't ship it). `link` says why.
+- The tool's `link` action takes an ssh alias or `user@host`, with `-p`, `-l`, `-i`, `-J`, `-4` or `-6`. Other ssh settings are the person's to give, under an alias in `~/.ssh/config` or with `/parley link add`, which is unchanged.
 
 ## 1.10.0 - 2026-12-22
 

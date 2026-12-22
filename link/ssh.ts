@@ -82,6 +82,23 @@ export function parseSshDestination(input: string): SshDestination | undefined {
   return Object.freeze({ options: Object.freeze(options), host });
 }
 
+/** A destination an agent names for the link action: an alias or [user@]host, and where and
+ * as whom to connect. Anything else ssh can be told belongs to the person: in ~/.ssh/config,
+ * under an alias, or in /parley link add. */
+export function parseAgentDestination(input: string): SshDestination | undefined {
+  const destination = parseSshDestination(input);
+  if (!destination || !PLAIN_NAME.test(destination.host)) return undefined;
+  for (let i = 0; i < destination.options.length; i++) {
+    const letter = destination.options[i]![1]!;
+    if (KEPT_FLAGS.includes(letter)) continue;
+    const value = destination.options[++i];
+    if (!AGENT_OPTIONS_WITH_VALUE.includes(letter) || !value || !PLAIN_NAME.test(value)) return undefined;
+  }
+  return destination;
+}
+const AGENT_OPTIONS_WITH_VALUE = "iJlp";
+const PLAIN_NAME = /^[A-Za-z0-9_.~/@:,[\]%+][A-Za-z0-9_.~/@:,[\]%+-]*$/;
+
 /** Options that say where ssh connects and as whom, worth repeating. Forwards,
  * terminals, agents, verbosity, backgrounding and connection sharing are not:
  * they belong to whatever session they came from. */

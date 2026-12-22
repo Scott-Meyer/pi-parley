@@ -1,5 +1,7 @@
 // Which ssh processes say "this computer works on that one", and how to get
 // there again. Cases are shaped after a real developer machine's process list.
+import { SessionLinks } from "./session.ts";
+import { parseAgentDestination } from "./ssh.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { destinationFromArgv } from "./discover.ts";
@@ -42,4 +44,16 @@ test("herdr's saved machines read as ssh destinations", async () => {
   assert.deepEqual(herdrTarget("ssh://lab.example"), { options: [], host: "lab.example" });
   assert.equal(herdrTarget("ssh://me:secret@lab.example"), undefined, "herdr rejects passwords in targets; so does Parley");
   assert.equal(herdrTarget("-oProxyCommand=evil"), undefined);
+});
+
+test("the link action takes where and as whom to connect; other ssh settings are the person's to give", async () => {
+  const links = new SessionLinks(() => {});
+  for (const host of ["-o ProxyCommand=/bin/x box", "-oProxyCommand=/bin/x box", "-F /etc/x box", "-o User=me box", "-J $(x) box", "-l `x` box", "box;x", "-i -x box"]) {
+    const outcome = await links.tool({ action: "link", host });
+    assert.equal(outcome.ok, false, host);
+    assert.match(outcome.text, /Nothing was linked/, host);
+  }
+  for (const host of ["box", "me@box.example.com", "ssh -p 2222 me@10.0.0.5", "-J jump@a:22,b -i ~/.ssh/id_ed25519 -l me -4 box", "me@fe80::1%en0"]) {
+    assert.ok(parseAgentDestination(host), host);
+  }
 });
