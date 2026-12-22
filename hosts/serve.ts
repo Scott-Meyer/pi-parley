@@ -121,7 +121,14 @@ export async function serveHost(host: Host): Promise<void> {
   };
   const sharedParent = host.sharedParent?.() ?? false;
   const control = serveControl(hostPid, cwd, onHook);
+  // A hook that ran before this server listened leaves the session's id. It may be leaving it
+  // right now, having just found nobody here: look again once it has had time to.
+  const joinEarly = () => {
+    const early = sessionId ? undefined : takeEarlySessionId(hostPid, cwd);
+    if (early) { wakeTarget ??= early; join_(early); }
+  };
   if (sessionId) join_(sessionId);
+  else { joinEarly(); setTimeout(joinEarly, 1_000).unref(); }
 
   // The host's tool calls name their session exactly (Codex); a guess from an earlier hook may
   // have given it to a sibling server, which then hands it over.

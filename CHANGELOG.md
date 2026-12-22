@@ -9,6 +9,7 @@
 - `pi-parley/host`: when a session's history can't be saved, a message the host already took isn't offered again in that process, and the session says its history is incomplete. After a restart it can arrive once more: nothing on disk says it was taken.
 - A parley call with a field the tool doesn't have is refused before anything is sent, and says which field was meant (`'text' (use 'message')`). Before, the field was dropped and the rest was sent, so a reply could go out without its answer.
 - `pi-parley/host`: `messagingOnly: true` gives a session a tool that only messages: no `link`, `unlink` or project opening, and the session never starts or joins the link keeper.
+- A Codex session joins from its first hook even when that hook and Parley's server start at the same moment. They could miss each other, and the session appeared only with its next hook.
 
 ## 1.10.0 - 2026-12-22
 
