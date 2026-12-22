@@ -254,6 +254,114 @@ test("two Codex sessions under one shared app server each get their own hooks an
   }
 });
 
+/** An app server: the parent of every thread's Parley server and hooks, in one folder. Its
+ * `codex queue` writes "<thread> <message>" lines, or fails while `refuse` exists. */
+async function appServer() {
+  const root = mkdtempSync("/tmp/pl-hosts-");
+  const agentDir = path.join(root, "agent");
+  const queued = path.join(root, "queued.jsonl");
+  const fakeCodex = path.join(root, "codex");
+  mkdirSync(agentDir, { recursive: true });
+  writeFileSync(fakeCodex, `#!/bin/sh\nif [ "$1" = queue ] && [ "$2" = --help ]; then exit 0; fi\nif [ -f ${root}/refuse ]; then exit 1; fi\nprintf '%s %s\\n' "$3" "$(printf '%s' "$5" | tr '\\n' ' ')" >> ${queued}\n`);
+  chmodSync(fakeCodex, 0o755);
+  const script = path.join(root, "app-server.mjs");
+  writeFileSync(script, `
+    import { spawn } from "node:child_process";
+    import net from "node:net";
+    const bin = process.argv[2];
+    process.on("message", ({ id, serve, event, payload }) => {
+      const child = spawn(process.execPath, serve ? [bin, "mcp", "codex"] : [bin, "hook", event], { stdio: ["pipe", "pipe", "inherit"] });
+      if (serve) { net.connect(serve, function () { child.stdout.pipe(this); this.pipe(child.stdin); process.send({ id }); }); return; }
+      let out = ""; child.stdout.on("data", (d) => { out += d; });
+      child.on("close", () => process.send({ id, out: out.trim() }));
+      child.stdin.end(JSON.stringify({ hook_event_name: event, cwd: process.cwd(), ...payload }));
+    });
+  `);
+  const app = spawn(process.execPath, [script, bin, "app-server"], { cwd: root, stdio: ["ignore", "inherit", "inherit", "ipc"], env: cleanEnv({ PI_CODING_AGENT_DIR: agentDir, PI_PARLEY_CODEX_BIN: fakeCodex }) });
+  let next = 0;
+  const ask = (message: object) => new Promise<{ out?: string }>((resolve) => {
+    const id = next++;
+    const on = (reply: any) => { if (reply.id === id) { app.off("message", on); resolve(reply); } };
+    app.on("message", on); app.send({ id, ...message });
+  });
+  const listeners: net.Server[] = [];
+  return {
+    root, agentDir, name: `${path.basename(root)}:codex`,
+    refuse: () => writeFileSync(path.join(root, "refuse"), ""),
+    queued: () => { try { return readFileSync(queued, "utf8"); } catch { return ""; } },
+    /** Start a thread's Parley server, as the app does before its first prompt. */
+    async open(thread: string) {
+      const socketPath = path.join(root, `${listeners.length}.sock`);
+      const connected = new Promise<net.Socket>((resolve) => { listeners.push(net.createServer(resolve).listen(socketPath)); });
+      await new Promise((r) => setTimeout(r, 50));
+      const [socket] = await Promise.all([connected, ask({ serve: socketPath })]);
+      const client = mcpClient({ stdout: socket, stdin: socket } as unknown as ChildProcess);
+      await client.start();
+      await client.request("tools/list");
+      return async (args: Record<string, unknown>) => (await client.request("tools/call", { name: "parley", arguments: args, _meta: { threadId: thread } })).result.content[0].text as string;
+    },
+    hook: async (event: string, thread: string, kept = true) =>
+      (await ask({ event, payload: { session_id: thread, transcript_path: kept ? `/sessions/${thread}.jsonl` : null } })).out ?? "",
+    async turn(thread: string, kept = true) { for (const event of ["SessionStart", "UserPromptSubmit", "Stop"]) await this.hook(event, thread, kept); },
+    close() { app.kill("SIGTERM"); for (const listener of listeners) listener.close(); rmSync(root, { recursive: true, force: true }); },
+  };
+}
+
+test("in an app server, the app's own passing threads don't take over a chat's wakes, turns or messages", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
+  const app = await appServer();
+  let other: Awaited<ReturnType<typeof colleague>> | undefined;
+  try {
+    await app.open("chat");
+    await app.turn("chat");
+    other = await colleague(app.agentDir, app.root);
+    const row = async () => (await other!.session.call({ action: "list" })).text.split("\n").find((line) => line.startsWith(`• ${app.name} `)) ?? "";
+    await eventually(async () => (await row()) !== "", "the chat joins");
+
+    for (const event of ["SessionStart", "UserPromptSubmit"]) await app.hook(event, "helper", false);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.match(await row(), /\[[^\]]*idle/, "a helper's turn isn't the chat's");
+    await other.session.call({ action: "send", to: app.name, message: "are you there" });
+    await eventually(() => /are you there/.test(app.queued()), "the message is queued");
+    assert.match(app.queued(), /^chat /);
+
+    app.refuse();
+    await other.session.call({ action: "send", to: app.name, message: "only for the chat" });
+    await new Promise((r) => setTimeout(r, 1_000));
+    assert.equal(await app.hook("Stop", "helper", false), "", "a helper isn't handed the chat's message");
+    assert.match(await app.hook("Stop", "chat"), /only for the chat/);
+  } finally {
+    await other?.session.stop();
+    delete process.env.PI_CODING_AGENT_DIR;
+    app.close();
+  }
+});
+
+test("two chats open in one folder of an app server are each woken as themselves, whichever is prompted first", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
+  const app = await appServer();
+  let other: Awaited<ReturnType<typeof colleague>> | undefined;
+  try {
+    const first = await app.open("first"), second = await app.open("second");
+    // The second is prompted first, and its helper runs before the first chat's first prompt.
+    await app.turn("second"); await app.turn("helper", false); await app.turn("first");
+    // Each then uses the tool, through its own server.
+    await first({ action: "rename", name: "first-chat" });
+    await second({ action: "rename", name: "second-chat" });
+    await app.turn("first"); await app.turn("second");
+    other = await colleague(app.agentDir, app.root);
+    const names = async () => (await other!.session.call({ action: "list" })).text.split("\n").flatMap((line) => /^• (\S+) .*Codex/.exec(line)?.[1] ?? []).sort();
+    await eventually(async () => (await names()).join() === "first-chat,second-chat", "both are there, once each");
+    await other.session.call({ action: "send", to: "first-chat", message: "for-first" });
+    await other.session.call({ action: "send", to: "second-chat", message: "for-second" });
+    await eventually(() => app.queued().trim().split("\n").length >= 2, "both are queued");
+    assert.match(app.queued(), /^first .*for-first/m);
+    assert.match(app.queued(), /^second .*for-second/m);
+  } finally {
+    await other?.session.stop();
+    delete process.env.PI_CODING_AGENT_DIR;
+    app.close();
+  }
+});
+
 test("a server no host session claims (a health check, an app server's spare) lists its tool but never appears as a session", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
   const root = mkdtempSync("/tmp/pl-hosts-");
   const agentDir = path.join(root, "agent");

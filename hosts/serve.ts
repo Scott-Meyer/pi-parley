@@ -77,33 +77,42 @@ export async function serveHost(host: Host): Promise<void> {
   const takePending = () => pending.splice(0).map((delivery) => delivery.text).join("\n\n---\n\n");
 
   const agentDir = getAgentDirPath(process.env);
-  const session = await createHostedSession({
+  const newSession = () => createHostedSession({
     cwd,
     defaultName: () => defaultName(host, cwd, process.env),
     app: () => host.app(process.env),
     stateFile: (id) => join(getParleyDirPath(agentDir), "hosts", host.id, `${id.replace(/[^A-Za-z0-9_.-]/g, "_")}.jsonl`),
     deliver,
   });
+  let session = await newSession();
+  // Leave Parley as this session, ready to serve another. What was held for it is returned.
+  const leave = async () => {
+    const leaving = session;
+    const handed = pending.splice(0).map((delivery) => delivery.text);
+    session = await newSession();
+    sessionId = undefined;
+    wakeTarget = undefined;
+    control.unclaim();
+    if (leaving.started()) await leaving.stop().catch(() => {});
+    return handed;
+  };
   const join_ = (id: string) => {
     sessionId ??= id;
     control.claim(sessionId);
     void session.begin(sessionId);
   };
 
-  let released = false;
   const onHook = async ({ event, payload, hostEnv }: HookRequest): Promise<HookResponse> => {
     const hookSession = typeof payload.session_id === "string" && payload.session_id ? payload.session_id : undefined;
     // A sibling server is the session's real one (the host's tool calls say so): step back,
     // handing over what we were holding for it.
     if (event === RELEASE_EVENT) {
-      if (!hookSession || hookSession !== sessionId || released) return {};
-      released = true;
-      control.unclaim();
-      const handed = pending.splice(0).map((delivery) => delivery.text);
-      if (session.started()) await session.stop().catch(() => {});
-      return { output: { released: true, pending: handed } };
+      if (!hookSession || hookSession !== sessionId) return {};
+      return { output: { released: true, pending: await leave() } };
     }
-    if (released) return {};
+    // Under an app server, another session's hook can come here when nothing else serves it.
+    // This session mustn't take its turns, wake it, or hand it messages.
+    if (sharedParent && sessionId && hookSession && hookSession !== sessionId) return {};
     // Before joining, take the session's names and scope from its hook, where ours came bare.
     if (!session.started() && hostEnv && !sharedParent) {
       for (const [key, value] of Object.entries(hostEnv)) if (PASS_THROUGH_ENV.includes(key as never) && !process.env[key]) process.env[key] = value;
@@ -134,10 +143,12 @@ export async function serveHost(host: Host): Promise<void> {
   // have given it to a sibling server, which then hands it over.
   const callSession = async (meta: Record<string, unknown> | undefined) => {
     const exact = host.sessionOfCall?.(meta);
-    if (!exact || released) return;
+    if (!exact) return;
+    if (session.started() && sessionId === exact) { wakeTarget = exact; return; }
+    // Hooks came first and said another session of the same folder. The host starts a server for
+    // each session, so the one calling is this server's.
+    if (session.started()) await leave();
     wakeTarget = exact;
-    if (session.started() && sessionId === exact) return;
-    if (session.started()) return; // serving another session already: leave it
     const handed = await askSiblingToRelease(hostPid, exact);
     for (const text of (handed?.output?.pending as string[] | undefined) ?? []) pending.push({ text, wake: false, customType: "parley_message" });
     sessionId = exact;

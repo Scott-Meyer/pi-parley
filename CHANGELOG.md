@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A message wakes a Codex chat in the ChatGPT app after its first turn. The app runs short hidden threads after each turn, and Parley took the latest one for the chat, so messages waited until the person's next prompt. Threads Codex doesn't keep are no longer taken for sessions.
+- Two Codex chats opened in the same folder each settle on their own Parley server once they use the tool, whichever was prompted first. Before, one of them could be left without Parley.
 - The `parley` tool says what it's for in words that fit any agent: telling or asking the person's other agent sessions and chats, in whichever app. It described itself as being for "other Pi sessions", and a Codex session asked to tell a chat in another app something didn't think to use it.
 
 ## 1.11.0 - 2026-12-22

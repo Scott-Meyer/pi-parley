@@ -23,7 +23,7 @@ export interface HookRequest {
 /** What the hook prints for its host, if anything. */
 export interface HookResponse { readonly output?: Record<string, unknown> }
 
-interface ServerNote { readonly pid: number; readonly cwd: string; readonly startedAt: number; sessionId?: string; released?: boolean }
+interface ServerNote { readonly pid: number; readonly cwd: string; readonly startedAt: number; sessionId?: string }
 
 function hostsDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(getParleyDirPath(env.PI_CODING_AGENT_DIR?.trim() || undefined), "hosts");
@@ -65,7 +65,7 @@ export function serveControl(hostPid: number, cwd: string, handle: (request: Hoo
   server.unref();
   return {
     claim(sessionId) { if (note.sessionId !== sessionId) { note.sessionId = sessionId; writeNote(); } },
-    unclaim() { if (note.sessionId !== undefined) { delete note.sessionId; note.released = true; writeNote(); } },
+    unclaim() { if (note.sessionId !== undefined) { delete note.sessionId; writeNote(); } },
     close() { server.close(); rmSync(socketPath, { force: true }); rmSync(notePath, { force: true }); },
   };
 }
@@ -162,8 +162,7 @@ function chooseServer(dir: string, sessionId: string | undefined, cwd: string | 
     const claimed = notes.find((note) => note.sessionId === sessionId);
     if (claimed) return claimed;
   }
-  // A server that gave its session up can't serve another.
-  const unclaimed = notes.filter((note) => !note.sessionId && !note.released).sort((a, b) => a.startedAt - b.startedAt);
+  const unclaimed = notes.filter((note) => !note.sessionId).sort((a, b) => a.startedAt - b.startedAt);
   return unclaimed.find((note) => cwd && samePath(note.cwd, cwd)) ?? (notes.length === 1 ? notes[0] : unclaimed.length === 1 ? unclaimed[0] : undefined);
 }
 
@@ -175,6 +174,9 @@ function samePath(a: string, b: string): boolean {
 /** Send one hook event to this host session's Parley server. Undefined when none runs.
  * A hook that arrives before any server listens leaves the session id for it. */
 export async function sendHook(request: HookRequest, timeoutMs = 5_000): Promise<HookResponse | undefined> {
+  // Codex says a session it doesn't keep has no transcript. Those are its apps' own passing
+  // threads (the ChatGPT app runs some after each turn), not one a colleague could reach.
+  if (request.payload.transcript_path === null) return undefined;
   const sessionId = typeof request.payload.session_id === "string" && request.payload.session_id ? request.payload.session_id : undefined;
   const cwd = typeof request.payload.cwd === "string" ? request.payload.cwd : process.cwd();
   const dir = ancestors().map(({ pid }) => parentDir(pid)).find((candidate) => existsSync(candidate));
