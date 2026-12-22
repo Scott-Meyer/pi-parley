@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The `parley` tool says what it's for in words that fit any agent: telling or asking the person's other agent sessions and chats, in whichever app. It described itself as being for "other Pi sessions", and a Codex session asked to tell a chat in another app something didn't think to use it.
+
 ## 1.11.0 - 2026-12-22
 
 - **Security:** an agent can no longer run commands on this computer through the tool's `link` action. It passed ssh settings on, including ones that run a command (`-o ProxyCommand=…`, or a config file given with `-F`), so an agent with no shell of its own could run one. It now takes an ssh alias or `user@host`, with `-p`, `-l`, `-i`, `-J`, `-4` or `-6`, and refuses anything else. `/parley link add`, which the person types, is unchanged. Update, then look at `/parley link`: a computer linked before the update keeps the settings it was saved with, so remove any you don't recognise.

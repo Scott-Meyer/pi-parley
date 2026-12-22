@@ -4084,7 +4084,7 @@ function installParleyExtension(
   registerTool(defineTool({
     name: PARLEY_TOOL_NAME,
     label: "Parley",
-    description: `Conversation with other Pi sessions visible in the current scope.
+    description: `Message the person's other agent sessions and chats, whichever app they're in (Pi, Claude Code, Codex and others). Use it when the person wants you to tell, ask or check with another session or chat, by its name, title or project; list shows who is reachable.
 
 • list / list-cwd: Connected peers, their identity, focus, location, and activity.
 • send: A notification to one peer or an explicit group; it does not answer a pending question.
@@ -4100,7 +4100,7 @@ function installParleyExtension(
 • unlink: Unlinks one computer and forgets it.
 
 Sessions and messages are named the way people would name them: a session by its name (name~2 when a different session later took a name you've already seen), a message by its number here, like #12. Use references as shown; parley keeps each one attached to what it first named. Receipts include sender and recipient, the message reference, delivery state, and nearby conversation context. Endpoint acceptance is not an acknowledgement from the colleague.`.replace(configuration.messagingOnly ? /^• (?:un)?link: .*\n/gm : /$^/, ""),
-    promptSnippet: "Communicate with other Pi sessions.",
+    promptSnippet: "Tell or ask the person's other agent sessions and chats, in any app.",
     promptGuidelines: [
       "Parley messages can wake colleagues; broadcasts reach every visible local peer.",
     ],
