@@ -41,7 +41,9 @@ export interface Delivery {
  * message as not yet shown: the sender hears it's queued, and Parley tries again. */
 export type DeliveryOutcome =
   | { readonly accepted: true }
-  | { readonly accepted: false; readonly reason: string };
+  | { readonly accepted: false; readonly reason: string;
+      /** The host won't take it sooner than this (a rate limit); Parley waits at least so long. */
+      readonly retryAfterMs?: number };
 
 export interface HostedSessionOptions {
   readonly cwd: string;
@@ -66,6 +68,10 @@ export interface HostedSessionOptions {
   /** Parley renamed the session (its agent used `rename`). */
   readonly nameChanged?: (name: string) => void;
 }
+
+/** What handing a message to a host comes back with: nothing when it was taken or is still being
+ * decided, or a promise that rejects if the host turns it down later. */
+type HandOver = void | Promise<void>;
 
 export interface ToolOutcome {
   readonly text: string;
@@ -164,7 +170,7 @@ export async function createHostedSession(options: HostedSessionOptions): Promis
     void emit("session_info_changed", { type: "session_info_changed", name });
   };
 
-  const handOver = (message: SentMessage, delivery: { triggerTurn?: boolean; deliverAs?: string } | undefined) => {
+  const handOver = (message: SentMessage, delivery: { triggerTurn?: boolean; deliverAs?: string } | undefined): HandOver => {
     const text = typeof message.content === "string" ? message.content
       : Array.isArray(message.content) ? message.content.map((part: { text?: string }) => part?.text ?? "").join("\n") : "";
     const key = deliveryKey(message);
@@ -175,10 +181,10 @@ export async function createHostedSession(options: HostedSessionOptions): Promis
       if (key) refused.delete(key);
       record({ kind: "message", message, at: new Date().toISOString() });
     };
-    const refuse = (reason: string) => {
+    const refuse = (reason: string, retryAfterMs = 0) => {
       if (!key) return;
       const waitMs = Math.min(RETRY_MAX_MS, backoff ? backoff.waitMs * 2 : RETRY_FIRST_MS);
-      refused.set(key, { retryAt: Date.now() + waitMs, waitMs });
+      refused.set(key, { retryAt: Date.now() + Math.max(waitMs, retryAfterMs), waitMs });
       return reason;
     };
     if (!text.trim()) { accept(); return; }
@@ -193,15 +199,18 @@ export async function createHostedSession(options: HostedSessionOptions): Promis
     if (outcome && typeof (outcome as Promise<DeliveryOutcome>).then === "function") {
       // Parley confirms it on its next check once accepted, and tries again after a refusal.
       if (key) deciding.add(key);
-      void (outcome as Promise<DeliveryOutcome>).then(
-        (result) => { if (result.accepted) accept(); else refuse(result.reason); },
-        (error: unknown) => { refuse(error instanceof Error ? error.message : String(error)); },
-      ).finally(() => { if (key) deciding.delete(key); });
-      return;
+      return (outcome as Promise<DeliveryOutcome>).then(
+        (result) => { if (result.accepted) accept(); else return refuse(result.reason, result.retryAfterMs); },
+        (error: unknown) => refuse(error instanceof Error ? error.message : String(error)),
+      ).then((reason) => {
+        if (key) deciding.delete(key);
+        // As when it's turned down at once: Parley keeps it and offers it again, busy or not.
+        if (reason !== undefined) throw new Error(reason);
+      });
     }
     const result = outcome as DeliveryOutcome | undefined;
     if (!result || result.accepted) { accept(); return; }
-    const reason = refuse(result.reason);
+    const reason = refuse(result.reason, result.retryAfterMs);
     // Like Pi when it can't take a message: Parley keeps it, tells the sender, and tries again.
     if (reason !== undefined) throw new Error(reason);
   };

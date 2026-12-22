@@ -1246,8 +1246,12 @@ function installParleyExtension(
       return "held";
     }
     try {
-      pi.sendMessage(envelope, idle ? { triggerTurn: wake } : { deliverAs: "steer", triggerTurn: wake });
+      // Pi returns nothing. A hosted session may still be deciding, and turn it down later.
+      const deciding = pi.sendMessage(envelope, idle ? { triggerTurn: wake } : { deliverAs: "steer", triggerTurn: wake }) as void | Promise<void>;
       notWithHost.delete(key);
+      if (deciding instanceof Promise) deciding.then(confirmPersistedInbound, () => {
+        if (pendingHostEnvelopes.has(key)) notWithHost.add(key);
+      });
       return "handed";
     } catch {
       notWithHost.add(key);

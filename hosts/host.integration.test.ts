@@ -314,3 +314,26 @@ test("a message taken while another is being answered doesn't take over a bare r
     await cleanup();
   }
 });
+
+test("a message the host turns down after a while, mid-turn, is offered again during that turn, no sooner than the host asked", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
+  const { host, listed, inbox, cleanup } = app();
+  try {
+    const offered: number[] = [];
+    const alpha = await host("alpha", { env: {} });
+    const beta = await host("beta", { env: {}, deliver: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      offered.push(Date.now());
+      return offered.length === 1 ? { accepted: false, reason: "too many messages", retryAfterMs: 4_000 } : { accepted: true };
+    } });
+    await alpha.begin("alpha-session"); await beta.begin("beta-session");
+    await eventually(async () => rows(await listed(alpha), "beta") === 1, "alpha sees beta");
+    beta.setBusy(true);
+    await alpha.call({ action: "send", to: "beta", message: "while you work" });
+    await eventually(() => offered.length === 2, "offered again while beta is still busy");
+    assert.ok(offered[1]! - offered[0]! >= 4_000, `waited ${offered[1]! - offered[0]!}ms`);
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    assert.equal(offered.length, 2, "taken once");
+  } finally {
+    await cleanup();
+  }
+});
