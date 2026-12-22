@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.11.0 - 2026-12-22
 
+- **Security:** an agent can no longer run commands on this computer through the tool's `link` action. It passed ssh settings on, including ones that run a command (`-o ProxyCommand=…`, or a config file given with `-F`), so an agent with no shell of its own could run one. It now takes an ssh alias or `user@host`, with `-p`, `-l`, `-i`, `-J`, `-4` or `-6`, and refuses anything else. `/parley link add`, which the person types, is unchanged. Update, then look at `/parley link`: a computer linked before the update keeps the settings it was saved with, so remove any you don't recognise.
 - On macOS, the broker's process lock no longer needs the `fs-native-extensions` addon: `open(2)` takes the same lock. An application whose runtime only loads libraries signed by its own developer couldn't start a broker before. Earlier versions and this one keep each other out.
 - A session on a computer that remembers links no longer brings down its process when the link keeper can't be started (no `node` on the PATH, or an application that doesn't ship it). `link` says why.
-- The tool's `link` action takes an ssh alias or `user@host`, with `-p`, `-l`, `-i`, `-J`, `-4` or `-6`. Other ssh settings are the person's to give, under an alias in `~/.ssh/config` or with `/parley link add`, which is unchanged.
 - `pi-parley/host`: a message `deliver` turns down after a while (a promise) is offered again while the session is busy, as one turned down at once already was. A refusal can say `retryAfterMs`, and Parley waits at least that long.
 - `pi-parley/host`: when a session's history can't be saved, a message the host already took isn't offered again in that process, and the session says its history is incomplete. After a restart it can arrive once more: nothing on disk says it was taken.
 - A parley call with a field the tool doesn't have is refused before anything is sent, and says which field was meant (`'text' (use 'message')`). Before, the field was dropped and the rest was sent, so a reply could go out without its answer.

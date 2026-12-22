@@ -30,7 +30,7 @@ function nodeCommand(execPath = process.execPath) {
 var bundledBuild;
 var init_bundle = __esm({
   "broker/bundle.ts"() {
-    bundledBuild = true ? JSON.parse('{"packageVersion":"1.10.0","sourceId":"ab522cd1a0983147cfdbfd8ed616ad5ca202a320f13d7c1600b9552bb8397ec1"}') : void 0;
+    bundledBuild = true ? JSON.parse('{"packageVersion":"1.11.0","sourceId":"41341072ff9c650a3b084a144464d482bd6f8b5c81459b6624e249fc108a8922"}') : void 0;
   }
 });
 
