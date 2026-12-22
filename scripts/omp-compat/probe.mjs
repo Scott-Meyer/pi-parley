@@ -1,5 +1,6 @@
 // Two OMP sessions with Parley loaded exchange an ask and a reply through one broker.
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
@@ -16,7 +17,7 @@ export async function runProbe(label, [omp, extension, cwd, requestLog], check) 
   }
 
   async function start(name, home = process.env.HOME) {
-    const child = spawn(omp, ["--mode", "rpc", "--no-ui", "--no-session", "--no-extensions", "--offline", "--tools", "parley", "-e", extension, "--model", "compat/compat-model", "--cwd", cwd],
+    const child = spawn(omp, ["--mode", "rpc", "--no-ui", "--no-session", "--no-extensions", "--tools", "parley", "-e", extension, "--model", "compat/compat-model", "--cwd", cwd],
       { env: { ...process.env, HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
     const s = { name, child, stderr: "", output: [], results: [], completed: new Set() };
     sessions.push(s);
@@ -85,7 +86,8 @@ export async function runProbe(label, [omp, extension, cwd, requestLog], check) 
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves symlinks in import.meta.url but not in argv; macOS /tmp is one.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   await runProbe("OMP two-session ask/reply", process.argv.slice(2), async ({ start, until }) => {
     const b = await start("b");
     const registration = b.prompt("OMP-B register");
