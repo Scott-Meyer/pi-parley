@@ -12,6 +12,9 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { hostProcessOptions } from "./host-process.ts";
 
+/** macOS open(2): take an exclusive flock while opening. Node doesn't export it. */
+const DARWIN_O_EXLOCK = 0x20;
+
 // Keep the untyped native dependency behind this module's descriptor-only adapter.
 interface NativeFileLocks {
   tryLock(fd: number): boolean;
@@ -67,6 +70,30 @@ export type ProcessLockResult =
       readonly owner: ProcessLockOwner | null;
     };
 
+/** Open the lock file and try to lock it: null when another process holds it. On macOS open(2)
+ * takes the lock itself, the same flock the addon takes, so no native code is loaded: an app
+ * with library validation can't load the addon at all. */
+function openLocked(file: string): number | null {
+  const flags = constants.O_RDWR | constants.O_CREAT;
+  if (process.platform === "darwin") {
+    try {
+      return openSync(file, flags | DARWIN_O_EXLOCK | constants.O_NONBLOCK, 0o600);
+    } catch (error) {
+      // EWOULDBLOCK is the same number as EAGAIN here.
+      if ((error as NodeJS.ErrnoException).code === "EAGAIN") return null;
+      throw error;
+    }
+  }
+  const fd = openSync(file, flags, 0o600);
+  let locked = false;
+  try {
+    locked = nativeLocks().tryLock(fd);
+    return locked ? fd : null;
+  } finally {
+    if (!locked) closeSync(fd);
+  }
+}
+
 /**
  * Try once, without waiting, to exclusively own a local directory for this process.
  * Creates the directory if necessary. Retain the lease until all protected work ends;
@@ -84,7 +111,7 @@ export type ProcessLockResult =
  * age expiry, stale-file deletion, or an unlink/recreate ABA race. Node opens the
  * descriptor close-on-exec; ordinary spawned children do not inherit the lease.
  *
- * Supported by fs-native-extensions on macOS (flock), Linux >=3.15 (OFD fcntl locks),
+ * Supported by open(2) on macOS (flock) and by fs-native-extensions on Linux >=3.15 (OFD fcntl locks),
  * and Windows (LockFileEx), with its available Node prebuilds. This is a cooperative
  * LOCAL lock, not a network-filesystem/distributed lock or a security boundary.
  * All participants must use this primitive in the same stable, trusted directory.
@@ -95,14 +122,11 @@ export type ProcessLockResult =
  */
 export function tryAcquireProcessLock(directory: string): ProcessLockResult {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const fd = openSync(path.join(directory, ".process.lock"), constants.O_RDWR | constants.O_CREAT, 0o600);
+  const fd = openLocked(path.join(directory, ".process.lock"));
+  if (fd === null) return Object.freeze({ status: "occupied", owner: readDiagnosticOwner(directory) });
   let retained = false;
   try {
     if (!fstatSync(fd).isFile()) throw new Error("Process lock must be a regular file");
-    if (!nativeLocks().tryLock(fd)) {
-      return Object.freeze({ status: "occupied", owner: readDiagnosticOwner(directory) });
-    }
-
     const owner: ProcessLockOwner = Object.freeze({
       pid: process.pid,
       claimId: randomUUID(),
@@ -122,7 +146,8 @@ export function tryAcquireProcessLock(directory: string): ProcessLockResult {
         // Clear before closing: even if release throws, never operate on a reused fd.
         descriptor = null;
         try {
-          nativeLocks().unlock(ownedDescriptor);
+          // Closing releases macOS's lock.
+          if (process.platform !== "darwin") nativeLocks().unlock(ownedDescriptor);
         } finally {
           closeSync(ownedDescriptor);
         }

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- On macOS, the broker's process lock no longer needs the `fs-native-extensions` addon: `open(2)` takes the same lock. An application whose runtime only loads libraries signed by its own developer couldn't start a broker before. Earlier versions and this one keep each other out.
+
 ## 1.10.0 - 2026-12-22
 
 - Parley loads again on Oh My Pi 19 (19.2.1 removed the Pi TUI import it used). `/parley` uses OMP's built-in session picker and message input, and OMP draws its own transcript cards. Pi keeps its existing UI. (Thanks @amodig.)

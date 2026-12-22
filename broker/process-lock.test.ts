@@ -63,8 +63,8 @@ function temporaryDirectory(t: TestContext): string {
   return directory;
 }
 
-async function helper(t: TestContext): Promise<Helper> {
-  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", helperSource], {
+async function helper(t: TestContext, source = helperSource): Promise<Helper> {
+  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", source], {
     stdio: ["ignore", "ignore", "pipe", "ipc"],
   });
   let stderr = "";
@@ -228,4 +228,42 @@ test("detached spawned descendants do not inherit ownership after owner death", 
   await death;
   assert.doesNotThrow(() => process.kill(descendant.pid!, 0));
   acquired(tryAcquireProcessLock(directory)).release();
+});
+
+// Brokers and sessions of earlier versions take this lock through fs-native-extensions on every
+// platform. One computer can run both, so each has to keep the other out.
+const earlierHelperSource = `
+  import { closeSync, mkdirSync, openSync } from 'node:fs';
+  import { tryLock, unlock } from 'fs-native-extensions';
+  let fd;
+  process.on('message', ({ command, directory }) => {
+    if (command === 'acquire') {
+      mkdirSync(directory, { recursive: true });
+      const opened = openSync(directory + '/.process.lock', 'a+', 0o600);
+      if (tryLock(opened)) { fd = opened; process.send({ status: 'acquired' }); }
+      else { closeSync(opened); process.send({ status: 'occupied' }); }
+    } else if (command === 'release') {
+      unlock(fd); closeSync(fd);
+      process.send({ status: 'released' });
+    } else if (command === 'exit') process.exit(0);
+  });
+  process.send({ status: 'ready' });
+`;
+
+test("a process with an earlier version's lock and one with this version's keep each other out, through release and abrupt death", async (t) => {
+  for (const [first, second] of [[earlierHelperSource, helperSource], [helperSource, earlierHelperSource]] as const) {
+    const directory = temporaryDirectory(t);
+    const holder = await helper(t, first);
+    const contender = await helper(t, second);
+    assert.equal((await holder.request("acquire", directory)).status, "acquired");
+    assert.equal((await contender.request("acquire", directory)).status, "occupied");
+    await holder.request("release");
+    assert.equal((await contender.request("acquire", directory)).status, "acquired");
+    assert.equal((await holder.request("acquire", directory)).status, "occupied");
+    const death = once(contender.child, "exit");
+    contender.child.kill("SIGKILL");
+    await death;
+    assert.equal((await holder.request("acquire", directory)).status, "acquired");
+    await holder.exit();
+  }
 });
