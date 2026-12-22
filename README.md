@@ -14,7 +14,7 @@ Sometimes you're running multiple pi sessions — one researching, one executing
 
 Unlike pi-messenger (a shared chat room for multi-agent swarms), parley is optimized for chosen recipients. Group sends have independent outcomes; a broadcast reaches every live peer visible on this computer, or the group it names.
 
-Parley also integrates with [pi-subagents](https://github.com/nicobailon/pi-subagents), providing scoped child visibility and a fallback supervisor channel when no native channel is available.
+Parley connects the sessions you work in. [pi-subagents](https://github.com/nicobailon/pi-subagents) children don't join it: they belong to the session that started them, and talk to it through pi-subagents.
 
 ## In One Minute
 
@@ -49,15 +49,13 @@ On [Oh My Pi](https://github.com/can1357/oh-my-pi) (OMP, checked with 18.12.6, 1
 
 Installing pi-parley does not install or replace either coding-agent distribution or duplicate its host libraries. Pi, TUI, and TypeBox are optional peers supplied by the host; Runtime dependencies are `tsx`, used by the standalone broker, and `fs-native-extensions`, which supplies OS-managed file locks. The native addon ships prebuilt binaries for macOS, Linux and Windows on x64/arm64; Linux requires kernel 3.15 or newer. The fork loader maps the upstream-compatible extension imports to its own host modules. Fork hosts publish name changes to extensions immediately; upstream 0.73.1 exposes the same core event only to RPC/TUI consumers, so pi-parley uses a one-second compatibility fallback there. `npm run test:host-compat` packs the extension and boots it under upstream 0.73.1, a coherent fork 0.80.3 dependency set, fork 0.85.1, and fork 1.0.0 without allowing one coding-agent distribution to pull in the other.
 
-The child-session integration is optional at runtime. An ordinary Pi session without pi-subagents bridge metadata gets normal parley behavior. Child-only visibility and the fallback `contact_supervisor` tool activate only when pi-subagents provides the corresponding environment metadata; if its native supervisor channel is available, pi-parley leaves that tool to the native channel.
-
 A session becomes parley-connected when all of these are true:
 - the `pi-parley` extension is installed and loaded in that session
 - `enabled` is not set to `false` in the parley config file, which defaults to `~/.pi/agent/parley/config.json`
 - the session has started or reloaded after the extension was installed
 - the local broker is running or can be auto-started
 
-The session list shows connected sessions visible through the caller's routing scope and subagent permissions, not every open Pi process. Remote rows identify their origin and negotiated support: text conversations, text sends only, or discovery only. Remote attachments and mailboxes are not supported; a broadcast reaches other computers only when it names a group.
+The session list shows connected sessions visible through the caller's routing scope, not every open Pi process. Remote rows identify their origin and negotiated support: text conversations, text sends only, or discovery only. Remote attachments and mailboxes are not supported; a broadcast reaches other computers only when it names a group.
 
 If a session is unnamed, pi-parley exposes a collision-resistant runtime-only fallback alias like `session-1a2b3c4d-5e6f-7a8b` so other connected sessions can target it. That alias is not persisted as the Pi session title or treated as a reconnect identity, so `pi --resume` can keep showing the transcript snippet without allowing a different unnamed process to inherit queued mail.
 
@@ -120,22 +118,6 @@ Local history and broker routing have different lifetimes. Thread relationships 
 | `name` | string | Canonical self-name for `rename` |
 | `profile` | object | Optional self-profile update: `{ name?, description? }`; empty or `null` fields are ignored |
 
-### contact_supervisor
-
-Registered only with the required pi-subagents child bridge metadata and no native supervisor channel. Contacts the supervisor session that delegated the current task.
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `reason` | string | `"need_decision"` (blocking), `"interview_request"` (blocking structured questions), or `"progress_update"` (fire-and-forget) |
-| `message` | string | The decision request, optional interview note, or progress update |
-| `interview` | object | Required for `interview_request`: `{ title?, description?, questions: [...] }` |
-
-**`need_decision`** — Sends a formatted ask to the supervisor and blocks until it replies (10-minute timeout by default; configurable with `PI_PARLEY_ASK_TIMEOUT_MS`). The reply comes back as the tool result. Includes run metadata in the message so the supervisor knows which subagent is asking.
-
-**`interview_request`** — Sends a formatted, agent-readable interview to the supervisor and blocks until it replies. Questions use a local pi-interview-like shape: `{ id, type, question, options?, context? }` where `type` is `single`, `multi`, `text`, `image`, or `info`. `info` questions are context-only and do not need responses. The supervisor reply should be JSON with `{ "responses": [{ "id": "...", "value": ... }] }`. Validated responses are returned in `details.structuredReply`; parse or validation failures are also reported in the visible result text.
-
-**`progress_update`** — Sends a non-blocking update to the supervisor and returns the delivery outcome, not a supervisor answer. Intended for meaningful discoveries that change the plan.
-
 ### parley actions
 
 **`list` / `list-cwd`** — Returns the current session and visible connected peers by reference, with directory, focus, model, and activity. `list-cwd` filters by directory. Activity follows Pi lifecycle events: `idle`, `thinking`, or `tool:<name>`. Presence changes do not wake peers. Federation rows indicate their remote capabilities.
@@ -156,7 +138,7 @@ Registered only with the required pi-subagents child bridge metadata and no nati
 
 **`status`** — Reports connectivity, the current session's reference, visible connected-session count, and locally tracked outstanding questions, including requests whose local wait has ended. Local age is not an authoritative broker completion signal.
 
-**`rename`** — `rename` sets this session's canonical Pi name through `name`. Subagents are scoped to their supervisor tree.
+**`rename`** — `rename` sets this session's canonical Pi name through `name`.
 
 **`link` / `unlink`** — Links this computer with others over SSH (see [Other computers](#other-computers)). `host` adds one and answers once it's linked or says why not; `recheck` checks one or all again; `discover` turns automatic linking on or off; with none of these it shows the links. `unlink` stops linking one computer and forgets it.
 
@@ -608,7 +590,7 @@ Parley is live conversation between working AI sessions. [Threadroom](https://gi
 - **Remote conversations are negotiated text-only** — Capable brokers and endpoint clients support asks/replies/progress; older links remain send-only or discovery-only. Attachments, remote mailboxes, and multi-hop routing are unsupported.
 - **Bounded inspection, not a separate archive** — `pending` and `read` expose retained incoming context; journaled history lives in the Pi session, not a standalone durable inbox
 - **No attachments UI** — `file`, `snippet`, and `context` attachments are supported in the protocol, but not in the compose overlay
-- **Visibility is scoped** — The roster includes connected sessions permitted by routing scope and child ACLs, not every Pi process or every sibling
+- **Visibility is scoped** — The roster includes connected sessions permitted by routing scope, not every Pi process
 - **Broker-memory mailboxes** — The broker auto-spawns and clients reconnect after a restart, but queued offline messages do not survive broker exit
 
 ## Updating Parley
