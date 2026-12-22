@@ -152,6 +152,13 @@ export async function createHostedSession(options: HostedSessionOptions): Promis
     history.push(entry);
     if (stateFile) appendFileSync(stateFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
   };
+  /** For what has already happened: a failed write can't undo it. This process still knows it;
+   * after a restart, a message the host took can be offered to it once more. */
+  const recordAfterTheFact = (entry: Entry) => {
+    try { record(entry); } catch (error) {
+      console.error(`[parley] couldn't save this session's history: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
 
   let sessionName: string | undefined;
   let app: string | undefined;
@@ -166,7 +173,7 @@ export async function createHostedSession(options: HostedSessionOptions): Promis
 
   const renamed = (name: string) => {
     sessionName = name;
-    record({ kind: "name", name, at: new Date().toISOString() });
+    recordAfterTheFact({ kind: "name", name, at: new Date().toISOString() });
     void emit("session_info_changed", { type: "session_info_changed", name });
   };
 
@@ -179,7 +186,7 @@ export async function createHostedSession(options: HostedSessionOptions): Promis
     if (backoff && Date.now() < backoff.retryAt) throw new Error("The host isn't taking this message yet");
     const accept = () => {
       if (key) refused.delete(key);
-      record({ kind: "message", message, at: new Date().toISOString() });
+      recordAfterTheFact({ kind: "message", message, at: new Date().toISOString() });
     };
     const refuse = (reason: string, retryAfterMs = 0) => {
       if (!key) return;

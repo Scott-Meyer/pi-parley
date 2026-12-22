@@ -337,3 +337,33 @@ test("a message the host turns down after a while, mid-turn, is offered again du
     await cleanup();
   }
 });
+
+test("a message the host took isn't offered again in this process when its history can't be saved", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
+  const { root, host, listed, cleanup } = app();
+  const file = path.join(root, "state", "beta-session.jsonl");
+  try {
+    for (const answer of [(): DeliveryOutcome => ({ accepted: true }), async (): Promise<DeliveryOutcome> => ({ accepted: true })]) {
+      const taken: string[] = [];
+      const alpha = await host("alpha", { env: {} });
+      const beta = await host("beta", { env: {}, deliver: (delivery) => {
+        if (delivery.customType === "parley_message") {
+          taken.push(delivery.text);
+          rmSync(file, { force: true, recursive: true });
+          mkdirSync(file, { recursive: true }); // Appending to it now fails.
+        }
+        return answer();
+      } });
+      await alpha.begin("alpha-session"); await beta.begin("beta-session");
+      await eventually(async () => rows(await listed(alpha), "beta") === 1, "alpha sees beta");
+      await alpha.call({ action: "send", to: "beta", message: "only once" });
+      await eventually(() => taken.length > 0, "beta takes it");
+      await new Promise((resolve) => setTimeout(resolve, 3_500));
+      assert.equal(taken.length, 1);
+      assert.match((await beta.call({ action: "status" })).text, /history was not fully persisted/, "and the session says so");
+      await alpha.stop(); await beta.stop();
+      rmSync(file, { force: true, recursive: true });
+    }
+  } finally {
+    await cleanup();
+  }
+});

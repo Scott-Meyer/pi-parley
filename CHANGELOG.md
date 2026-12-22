@@ -6,6 +6,7 @@
 - A session on a computer that remembers links no longer brings down its process when the link keeper can't be started (no `node` on the PATH, or an application that doesn't ship it). `link` says why.
 - The tool's `link` action takes an ssh alias or `user@host`, with `-p`, `-l`, `-i`, `-J`, `-4` or `-6`. Other ssh settings are the person's to give, under an alias in `~/.ssh/config` or with `/parley link add`, which is unchanged.
 - `pi-parley/host`: a message `deliver` turns down after a while (a promise) is offered again while the session is busy, as one turned down at once already was. A refusal can say `retryAfterMs`, and Parley waits at least that long.
+- `pi-parley/host`: when a session's history can't be saved, a message the host already took isn't offered again in that process, and the session says its history is incomplete. After a restart it can arrive once more: nothing on disk says it was taken.
 
 ## 1.10.0 - 2026-12-22
 
