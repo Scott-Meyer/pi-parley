@@ -30,7 +30,7 @@ function nodeCommand(execPath = process.execPath) {
 var bundledBuild;
 var init_bundle = __esm({
   "broker/bundle.ts"() {
-    bundledBuild = true ? JSON.parse('{"packageVersion":"1.9.1","sourceId":"ccd9718d7aa48448383c66b3ec5a11367a61aa63e81ff90fdc5a1f8ea8bb5759"}') : void 0;
+    bundledBuild = true ? JSON.parse('{"packageVersion":"1.9.1","sourceId":"2a7d6697839dd9b1c65fc221e7b99451ab141380a385b79b84dfb6725f0eaf82"}') : void 0;
   }
 });
 
@@ -208,6 +208,7 @@ var control_exports = {};
 __export(control_exports, {
   RELEASE_EVENT: () => RELEASE_EVENT,
   askSiblingToRelease: () => askSiblingToRelease,
+  hostProcess: () => hostProcess,
   sendHook: () => sendHook,
   serveControl: () => serveControl,
   takeEarlySessionId: () => takeEarlySessionId
@@ -223,6 +224,7 @@ function parentDir(hostPid, env) {
   return join3(hostsDir(env), String(hostPid));
 }
 function serveControl(hostPid, cwd, handle) {
+  sweepDeadHosts();
   const dir = parentDir(hostPid);
   mkdirSync2(dir, { recursive: true, mode: 448 });
   const socketPath = join3(dir, `${process.pid}.sock`);
@@ -304,21 +306,43 @@ function ancestors() {
   const chain = [];
   let pid = process.ppid;
   for (let depth = 0; depth < 8 && pid > 1; depth++) {
-    chain.push(pid);
+    let parent = 0;
+    let command2 = "";
     try {
-      pid = Number(execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8", timeout: 2e3 }).trim());
+      const row = execFileSync("ps", ["-ww", "-o", "ppid=,args=", "-p", String(pid)], { encoding: "utf8", timeout: 2e3 }).trim();
+      const [, ppid, args] = /^(\d+)\s+([\s\S]*)$/.exec(row) ?? [];
+      parent = Number(ppid ?? 0);
+      command2 = args ?? "";
     } catch {
-      break;
     }
+    chain.push({ pid, command: command2 });
+    pid = parent;
   }
   return chain;
+}
+function hostProcess() {
+  return host ??= findHost();
+}
+function findHost() {
+  const own = process.argv.slice(2).join(" ");
+  const launches = (command2) => own !== "" && /parley/i.test(command2) && command2.trimEnd().endsWith(own);
+  const chain = ancestors();
+  return chain.find(({ command: command2 }) => !launches(command2)) ?? chain[0] ?? { pid: process.ppid, command: "" };
+}
+function sweepDeadHosts() {
+  try {
+    for (const name of readdirSync(hostsDir())) {
+      if (/^\d+$/.test(name) && !alive(Number(name))) rmSync(join3(hostsDir(), name), { recursive: true, force: true });
+    }
+  } catch {
+  }
 }
 function alive(pid) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return error.code === "EPERM";
   }
 }
 function chooseServer(dir, sessionId, cwd) {
@@ -349,12 +373,12 @@ function samePath(a, b) {
 async function sendHook(request, timeoutMs = 5e3) {
   const sessionId = typeof request.payload.session_id === "string" && request.payload.session_id ? request.payload.session_id : void 0;
   const cwd = typeof request.payload.cwd === "string" ? request.payload.cwd : process.cwd();
-  const dir = ancestors().map((pid) => parentDir(pid)).find((candidate) => existsSync2(candidate));
+  const dir = ancestors().map(({ pid }) => parentDir(pid)).find((candidate) => existsSync2(candidate));
   const server = dir ? chooseServer(dir, sessionId, cwd) : void 0;
   if (!dir || !server) {
     if (sessionId) {
       try {
-        const early = parentDir(process.ppid);
+        const early = parentDir(hostProcess().pid);
         mkdirSync2(early, { recursive: true, mode: 448 });
         writeFileSync(join3(early, "early-session"), JSON.stringify({ sessionId, cwd }), { mode: 384 });
       } catch {
@@ -387,7 +411,7 @@ function takeEarlySessionId(hostPid, cwd) {
     return void 0;
   }
 }
-var RELEASE_EVENT;
+var RELEASE_EVENT, host;
 var init_control = __esm({
   "hosts/control.ts"() {
     init_paths();
@@ -9860,8 +9884,8 @@ function toError2(error) {
 async function spawnBrokerIfNeeded(brokerCommand, brokerArgs) {
   ensureParleyRuntimeDir(PARLEY_DIR);
   if (await isBrokerRunning()) return;
-  const host = hostProcessOptions();
-  const startup = process.versions.bun || host.startupLock === false ? { status: "acquired", lease: { release() {
+  const host2 = hostProcessOptions();
+  const startup = process.versions.bun || host2.startupLock === false ? { status: "acquired", lease: { release() {
   } } } : tryAcquireProcessLock(BROKER_STARTUP_LOCK_DIR);
   if (startup.status === "occupied") {
     await waitForBroker();
@@ -9871,7 +9895,7 @@ async function spawnBrokerIfNeeded(brokerCommand, brokerArgs) {
     if (await isBrokerRunning()) return;
     const bundledBroker = bundledScript("broker");
     const brokerPath = bundledBroker ?? join5(dirname2(fileURLToPath2(import.meta.url)), "broker.ts");
-    const launch = host.brokerLauncher ? { kind: "direct", command: host.brokerLauncher.command, args: [...host.brokerLauncher.args], captureStartupStderr: true } : bundledBroker ? process.platform === "win32" ? {
+    const launch = host2.brokerLauncher ? { kind: "direct", command: host2.brokerLauncher.command, args: [...host2.brokerLauncher.args], captureStartupStderr: true } : bundledBroker ? process.platform === "win32" ? {
       kind: "windows-launcher",
       command: "wscript.exe",
       args: ["//E:VBScript", getWindowsHiddenLauncherPath(PARLEY_DIR)],
@@ -9884,7 +9908,7 @@ async function spawnBrokerIfNeeded(brokerCommand, brokerArgs) {
     }
     const child = spawn(launch.command, launch.args, getBrokerSpawnOptions(
       EXTENSION_DIR,
-      host.brokerLauncher?.env ? { ...process.env, ...host.brokerLauncher.env } : process.env,
+      host2.brokerLauncher?.env ? { ...process.env, ...host2.brokerLauncher.env } : process.env,
       launch.captureStartupStderr
     ));
     let brokerStderr = "";
@@ -11093,9 +11117,9 @@ async function connectLinkKeeper(options2 = {}) {
 function describeLinks(status) {
   const lines = [`This computer is ${status.label}. Finding computers it has ssh connections to: ${status.discover ? "on" : "off"}.`];
   if (status.hosts.length === 0) lines.push("No other computers yet.");
-  for (const host of status.hosts) {
-    const how = host.via === "found" ? "found" : "added";
-    lines.push(`\u2022 ${host.label} (${host.destination}, ${how}${host.remembered ? "" : ", not remembered"}): ${host.state}${host.detail ? ` \u2014 ${host.detail}` : ""}`);
+  for (const host2 of status.hosts) {
+    const how = host2.via === "found" ? "found" : "added";
+    lines.push(`\u2022 ${host2.label} (${host2.destination}, ${how}${host2.remembered ? "" : ", not remembered"}): ${host2.state}${host2.detail ? ` \u2014 ${host2.detail}` : ""}`);
   }
   for (const relay of status.relays) {
     lines.push(`\u2022 ${relay.between[0]} \u2194 ${relay.between[1]} through this computer: ${relay.state}${relay.detail ? ` \u2014 ${relay.detail}` : ""}`);
@@ -11116,18 +11140,18 @@ var init_client2 = __esm({
 });
 
 // link/session.ts
-function hostSentence(host) {
-  switch (host.state) {
+function hostSentence(host2) {
+  switch (host2.state) {
     case "linked":
-      return `${host.label} is linked; its sessions appear here as ${host.label}:\u2026`;
+      return `${host2.label} is linked; its sessions appear here as ${host2.label}:\u2026`;
     case "checking":
-      return `${host.label} is still being checked.`;
+      return `${host2.label} is still being checked.`;
     case "same-computer":
-      return `${host.label} is ${host.detail ?? "a computer already listed"}.`;
+      return `${host2.label} is ${host2.detail ?? "a computer already listed"}.`;
     case "no-parley":
-      return `${host.label} is reachable, but Parley has never run there.`;
+      return `${host2.label} is reachable, but Parley has never run there.`;
     default:
-      return `${host.label}: ${host.state}${host.detail ? ` \u2014 ${host.detail}` : ""}. Parley keeps trying.`;
+      return `${host2.label}: ${host2.state}${host2.detail ? ` \u2014 ${host2.detail}` : ""}. Parley keeps trying.`;
   }
 }
 var CONFIG_CHECK_MS, SessionLinks, LINK_USAGE;
@@ -11215,10 +11239,10 @@ ${describeLinks(response.status)}` : describeLinks(response.status),
       }
       /** The parley tool's link/unlink actions. */
       tool(params) {
-        const host = params.host?.trim() || void 0;
+        const host2 = params.host?.trim() || void 0;
         if (params.action === "unlink") {
-          if (!host) return Promise.resolve({ ok: false, text: "unlink needs host." });
-          return this.run({ type: "remove", destination: host });
+          if (!host2) return Promise.resolve({ ok: false, text: "unlink needs host." });
+          return this.run({ type: "remove", destination: host2 });
         }
         return (async () => {
           let last;
@@ -11226,8 +11250,8 @@ ${describeLinks(response.status)}` : describeLinks(response.status),
             last = await this.run({ type: "discover", on: params.discover });
             if (!last.ok) return last;
           }
-          if (host && !params.recheck) return this.run({ type: "add", destination: host });
-          if (params.recheck) return this.run({ type: "recheck", ...host ? { destination: host } : {} });
+          if (host2 && !params.recheck) return this.run({ type: "add", destination: host2 });
+          if (params.recheck) return this.run({ type: "recheck", ...host2 ? { destination: host2 } : {} });
           return last ?? this.run({ type: "status" });
         })();
       }
@@ -11269,8 +11293,8 @@ function linkSuggestions(text, env = process.env) {
     return VERBS.filter((item) => item.value.startsWith(verb.toLowerCase())).map((item) => ({ ...item, value: ["add", "recheck", "remove"].includes(item.value) ? `${item.value} ` : item.value }));
   }
   const typed = match[3] ?? "";
-  const hosts = verb === "add" ? [.../* @__PURE__ */ new Set([...sshConfigHosts(env), ...rememberedHosts(env)])].filter((host) => !/(^|\.)(github|gitlab|bitbucket)\./i.test(host)) : verb === "recheck" || verb === "remove" ? rememberedHosts(env) : [];
-  return hosts.filter((host) => host.startsWith(typed)).slice(0, 50).map((host) => ({ value: `${verb} ${host}`, label: host }));
+  const hosts = verb === "add" ? [.../* @__PURE__ */ new Set([...sshConfigHosts(env), ...rememberedHosts(env)])].filter((host2) => !/(^|\.)(github|gitlab|bitbucket)\./i.test(host2)) : verb === "recheck" || verb === "remove" ? rememberedHosts(env) : [];
+  return hosts.filter((host2) => host2.startsWith(typed)).slice(0, 50).map((host2) => ({ value: `${verb} ${host2}`, label: host2 }));
 }
 function rememberedHosts(env) {
   try {
@@ -12392,7 +12416,11 @@ function configureParleyExtension(configuration, options2) {
   }
   configuration.resolvePresenceName = resolver;
 }
+function isSubagentChildSession(env = process.env) {
+  return env.PI_SUBAGENT_CHILD === "1" || Boolean(env[SUBAGENT_CHILD_AGENT_ENV]?.trim());
+}
 function registerParleyExtension(pi, ui, options2) {
+  if (isSubagentChildSession()) return;
   const normalizedOptions = normalizeParleyExtensionOptions(options2);
   let alreadyClaimed = false;
   let configureClaimedExtension;
@@ -20629,8 +20657,8 @@ ${[
   writeFileSync4(tmp, rest2.startsWith("\n") ? rest2.slice(1) : rest2, { mode: 384 });
   renameSync(tmp, file);
 }
-function hooksFileFor(host, env) {
-  if (host === "claude") return join9(env.CLAUDE_CONFIG_DIR?.trim() || join9(homedir3(), ".claude"), "settings.json");
+function hooksFileFor(host2, env) {
+  if (host2 === "claude") return join9(env.CLAUDE_CONFIG_DIR?.trim() || join9(homedir3(), ".claude"), "settings.json");
   return join9(env.CODEX_HOME?.trim() || join9(homedir3(), ".codex"), "hooks.json");
 }
 function quote(value) {
@@ -20644,20 +20672,20 @@ function withoutParley(hooks) {
   }
   return kept;
 }
-async function connectHost(host, connect, options2) {
+async function connectHost(host2, connect, options2) {
   const env = options2.env ?? process.env;
   const bin = join9(options2.root, "bin", "parley.mjs");
   const lines = [];
-  if (host === "claude" && !options2.skipMcp) {
+  if (host2 === "claude" && !options2.skipMcp) {
     await run("claude", ["mcp", "remove", "--scope", "user", "parley"], { timeout: 3e4 }).catch(() => void 0);
     if (connect) await run("claude", ["mcp", "add", "--scope", "user", "parley", "--", "node", bin, "mcp", "claude"], { timeout: 3e4 });
   }
-  if (host === "codex") {
+  if (host2 === "codex") {
     const configFile = options2.codexConfigFile ?? join9(env.CODEX_HOME?.trim() || join9(homedir3(), ".codex"), "config.toml");
     writeCodexBlock(configFile, bin, connect);
   }
-  lines.push(`${connect ? "Registered" : "Removed"} Parley's MCP server ${connect ? "with" : "from"} ${host === "claude" ? "Claude Code" : "Codex"}.`);
-  const file = options2.hooksFile ?? hooksFileFor(host, env);
+  lines.push(`${connect ? "Registered" : "Removed"} Parley's MCP server ${connect ? "with" : "from"} ${host2 === "claude" ? "Claude Code" : "Codex"}.`);
+  const file = options2.hooksFile ?? hooksFileFor(host2, env);
   const existing = existsSync5(file) ? JSON.parse(readFileSync8(file, "utf8")) : {};
   const hooks = withoutParley(existing.hooks ?? {});
   if (connect) {
@@ -20669,7 +20697,7 @@ async function connectHost(host, connect, options2) {
   }
   const next = { ...existing, hooks };
   if (Object.keys(hooks).length === 0) delete next.hooks;
-  if (host === "claude") {
+  if (host2 === "claude") {
     const permissions = { ...existing.permissions ?? {} };
     const allow = (permissions.allow ?? []).filter((rule) => rule !== CLAUDE_TOOL);
     permissions.allow = connect ? [...allow, CLAUDE_TOOL] : allow;
@@ -20682,8 +20710,8 @@ async function connectHost(host, connect, options2) {
 `);
   renameSync(tmp, file);
   lines.push(connect ? `Added Parley's hooks to ${file} (backup: ${file}.before-parley).` : `Removed Parley's hooks from ${file}.`);
-  if (connect && host === "codex") lines.push("Codex asks you to trust new hooks once: run /hooks in Codex and trust Parley's.");
-  if (connect) lines.push(`Start a new ${host === "claude" ? "Claude Code" : "Codex"} session to use it.`);
+  if (connect && host2 === "codex") lines.push("Codex asks you to trust new hooks once: run /hooks in Codex and trust Parley's.");
+  if (connect) lines.push(`Start a new ${host2 === "claude" ? "Claude Code" : "Codex"} session to use it.`);
   return lines;
 }
 var run, MARK, EVENTS, PASS_THROUGH_ENV, CLAUDE_TOOL, CODEX_BEGIN, CODEX_END;
@@ -20804,23 +20832,23 @@ function forgetInheritedIdentity(env) {
     if (key === "PI_PARLEY_SESSION_ID" || key === "PI_PARLEY_STABLE_ID" || key.startsWith("PI_SUBAGENT_") || key === "PI_CLIENT_SESSION_ID") delete env[key];
   }
 }
-function defaultName(host, cwd, env) {
+function defaultName(host2, cwd, env) {
   const workspace = env.FLIGHTDECK_WORKSPACE_NAME?.trim();
   const tab = env.FLIGHTDECK_TAB_NAME?.trim();
   if (workspace && tab) return `${workspace}:${tab}`;
-  return `${basename2(cwd) || "home"}:${host.id}`;
+  return `${basename2(cwd) || "home"}:${host2.id}`;
 }
-async function serveHost(host) {
+async function serveHost(host2) {
   console.log = (...args) => console.error(...args);
   forgetInheritedIdentity(process.env);
-  const hostPid = process.ppid;
-  const cwd = host.cwd();
-  let sessionId = host.initialSessionId() ?? takeEarlySessionId(hostPid, cwd);
+  const hostPid = hostProcess().pid;
+  const cwd = host2.cwd();
+  let sessionId = host2.initialSessionId() ?? takeEarlySessionId(hostPid, cwd);
   const pending = [];
   let wakeTarget = sessionId;
   const deliver = (delivery) => {
-    if (host.wake && wakeTarget) {
-      void host.wake(delivery.text, { sessionId: wakeTarget }).then((accepted) => {
+    if (host2.wake && wakeTarget) {
+      void host2.wake(delivery.text, { sessionId: wakeTarget }).then((accepted) => {
         if (!accepted) pending.push(delivery);
       });
       return;
@@ -20831,9 +20859,9 @@ async function serveHost(host) {
   const agentDir = getAgentDirPath(process.env);
   const session = await createHostedSession({
     cwd,
-    defaultName: () => defaultName(host, cwd, process.env),
-    app: () => host.app(process.env),
-    stateFile: (id) => join10(getParleyDirPath(agentDir), "hosts", host.id, `${id.replace(/[^A-Za-z0-9_.-]/g, "_")}.jsonl`),
+    defaultName: () => defaultName(host2, cwd, process.env),
+    app: () => host2.app(process.env),
+    stateFile: (id) => join10(getParleyDirPath(agentDir), "hosts", host2.id, `${id.replace(/[^A-Za-z0-9_.-]/g, "_")}.jsonl`),
     deliver
   });
   const join_ = (id) => {
@@ -20864,15 +20892,15 @@ async function serveHost(host) {
     if (event === "UserPromptSubmit") session.setBusy(true);
     if (event === "Stop") session.setBusy(false);
     if (!BOUNDARY_EVENTS.has(event) || pending.length === 0) return {};
-    const output = host.hookOutput(event, takePending());
+    const output = host2.hookOutput(event, takePending());
     if (output && event === "Stop") session.setBusy(true);
     return output ? { output } : {};
   };
-  const sharedParent = host.sharedParent?.() ?? false;
+  const sharedParent = host2.sharedParent?.() ?? false;
   const control = serveControl(hostPid, cwd, onHook);
   if (sessionId) join_(sessionId);
   const callSession = async (meta) => {
-    const exact = host.sessionOfCall?.(meta);
+    const exact = host2.sessionOfCall?.(meta);
     if (!exact || released) return;
     wakeTarget = exact;
     if (session.started() && sessionId === exact) return;
@@ -20888,9 +20916,9 @@ async function serveHost(host) {
     return session.call(args, signal);
   } }], {
     name: "parley",
-    version: host.version,
+    version: host2.version,
     instructions: "Parley: conversations with other agent sessions (Pi, Oh My Pi, Claude Code, Codex), on this computer and linked ones. Use the parley tool to list, send, ask and reply.",
-    ...host.capabilities ? { capabilities: host.capabilities } : {},
+    ...host2.capabilities ? { capabilities: host2.capabilities } : {},
     onClose: () => void shutdown()
   });
   let stopping = false;
@@ -20972,7 +21000,7 @@ var codex_exports = {};
 __export(codex_exports, {
   codexHost: () => codexHost
 });
-import { execFile as execFile2, execFileSync as execFileSync2 } from "node:child_process";
+import { execFile as execFile2 } from "node:child_process";
 import { promisify as promisify2 } from "node:util";
 function codexHost(env = process.env, version2 = "0") {
   let canQueue;
@@ -20992,7 +21020,7 @@ function codexHost(env = process.env, version2 = "0") {
         return false;
       }
     },
-    sharedParent: () => /\bapp-server\b/.test(parentCommand()),
+    sharedParent: () => /\bapp-server\b/.test(hostProcess().command),
     // Codex puts the thread in every tool call's _meta.
     sessionOfCall: (meta) => typeof meta?.threadId === "string" && meta.threadId ? meta.threadId : void 0,
     app: (current2) => startedByChatGptApp() ? "Codex in the ChatGPT app" : sessionPlace(current2) ? `Codex in ${sessionPlace(current2)}` : "Codex",
@@ -21000,27 +21028,16 @@ function codexHost(env = process.env, version2 = "0") {
   };
 }
 function resumedThread() {
-  try {
-    const args = execFileSync2("ps", ["-o", "args=", "-p", String(process.ppid)], { encoding: "utf8", timeout: 2e3 });
-    return /\bresume\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/.exec(args)?.[1];
-  } catch {
-    return void 0;
-  }
-}
-function parentCommand() {
-  try {
-    return execFileSync2("ps", ["-o", "command=", "-p", String(process.ppid)], { encoding: "utf8", timeout: 2e3 });
-  } catch {
-    return "";
-  }
+  return /\bresume\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/.exec(hostProcess().command)?.[1];
 }
 function startedByChatGptApp() {
-  return /ChatGPT\.app\//.test(parentCommand());
+  return /ChatGPT\.app\//.test(hostProcess().command);
 }
 var run2;
 var init_codex = __esm({
   "hosts/codex.ts"() {
     init_index();
+    init_control();
     run2 = promisify2(execFile2);
   }
 });

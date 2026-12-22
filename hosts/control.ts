@@ -43,6 +43,7 @@ export interface ControlEndpoint {
 
 /** Serve hook requests for this server, under the host process that started it. */
 export function serveControl(hostPid: number, cwd: string, handle: (request: HookRequest) => Promise<HookResponse>): ControlEndpoint {
+  sweepDeadHosts();
   const dir = parentDir(hostPid);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const socketPath = join(dir, `${process.pid}.sock`);
@@ -97,23 +98,54 @@ export async function askSiblingToRelease(hostPid: number, sessionId: string, ti
 /** Sent between sibling servers: "the host shows this session is mine; let it go." */
 export const RELEASE_EVENT = "parley:release";
 
+interface Ancestor { readonly pid: number; /** Empty where it can't be read (Windows). */ readonly command: string }
+
 /** This process's ancestors, nearest first. */
-function ancestors(): number[] {
-  const chain: number[] = [];
+function ancestors(): Ancestor[] {
+  const chain: Ancestor[] = [];
   let pid = process.ppid;
   for (let depth = 0; depth < 8 && pid > 1; depth++) {
-    chain.push(pid);
+    let parent = 0;
+    let command = "";
     try {
-      pid = Number(execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 }).trim());
-    } catch {
-      break;
-    }
+      const row = execFileSync("ps", ["-ww", "-o", "ppid=,args=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 }).trim();
+      const [, ppid, args] = /^(\d+)\s+([\s\S]*)$/.exec(row) ?? [];
+      parent = Number(ppid ?? 0);
+      command = args ?? "";
+    } catch { /* no ps: the parent is all we know */ }
+    chain.push({ pid, command });
+    pid = parent;
   }
   return chain;
 }
 
+/** The host that started this Parley process: its nearest ancestor that isn't only
+ * launching it. A version manager's `node` (Volta's shim) and a hook's shell stay between
+ * the two, each with this process's own command line; the server and the hooks of one
+ * session have to agree on the process above those. */
+let host: Ancestor | undefined;
+export function hostProcess(): Ancestor {
+  return host ??= findHost();
+}
+
+function findHost(): Ancestor {
+  const own = process.argv.slice(2).join(" ");
+  const launches = (command: string) => own !== "" && /parley/i.test(command) && command.trimEnd().endsWith(own);
+  const chain = ancestors();
+  return chain.find(({ command }) => !launches(command)) ?? chain[0] ?? { pid: process.ppid, command: "" };
+}
+
+/** Folders of hosts that have exited; a host killed outright leaves its own behind. */
+function sweepDeadHosts() {
+  try {
+    for (const name of readdirSync(hostsDir())) {
+      if (/^\d+$/.test(name) && !alive(Number(name))) rmSync(join(hostsDir(), name), { recursive: true, force: true });
+    }
+  } catch { /* another server may be sweeping too */ }
+}
+
 function alive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch { return false; }
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
 }
 
 /** The server a hook for this session belongs to, if any. */
@@ -145,12 +177,12 @@ function samePath(a: string, b: string): boolean {
 export async function sendHook(request: HookRequest, timeoutMs = 5_000): Promise<HookResponse | undefined> {
   const sessionId = typeof request.payload.session_id === "string" && request.payload.session_id ? request.payload.session_id : undefined;
   const cwd = typeof request.payload.cwd === "string" ? request.payload.cwd : process.cwd();
-  const dir = ancestors().map((pid) => parentDir(pid)).find((candidate) => existsSync(candidate));
+  const dir = ancestors().map(({ pid }) => parentDir(pid)).find((candidate) => existsSync(candidate));
   const server = dir ? chooseServer(dir, sessionId, cwd) : undefined;
   if (!dir || !server) {
     if (sessionId) {
       try {
-        const early = parentDir(process.ppid);
+        const early = parentDir(hostProcess().pid);
         mkdirSync(early, { recursive: true, mode: 0o700 });
         writeFileSync(join(early, "early-session"), JSON.stringify({ sessionId, cwd }), { mode: 0o600 });
       } catch { /* best effort */ }

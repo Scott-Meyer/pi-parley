@@ -175,6 +175,44 @@ test("in Codex, the server learns its thread from the first hook, wakes it with 
   }
 });
 
+test("a session's hooks reach its server when a version manager's shim starts every node", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
+  const root = mkdtempSync("/tmp/pl-hosts-");
+  const agentDir = path.join(root, "agent");
+  mkdirSync(agentDir, { recursive: true });
+  // Like Volta's: a `node` that stays running as the real one's parent.
+  const shim = path.join(root, "node");
+  writeFileSync(shim, `#!/bin/sh\n"${process.execPath}" "$@"\nexit $?\n`);
+  chmodSync(shim, 0o755);
+  const env = cleanEnv({ PI_CODING_AGENT_DIR: agentDir, PI_PARLEY_CODEX_BIN: "/nonexistent/codex" });
+  const server = spawn(shim, [bin, "mcp", "codex"], { cwd: root, stdio: ["pipe", "pipe", "pipe"], env });
+  const client = mcpClient(server);
+  // Codex runs a hook's command line in a shell.
+  const hook = (event: string) => new Promise<string>((resolve) => {
+    const child = spawn("/bin/sh", ["-c", `"${shim}" "${bin}" hook ${event}`], { cwd: root, stdio: ["pipe", "pipe", "inherit"], env });
+    let out = ""; child.stdout!.on("data", (d) => { out += d; });
+    child.on("close", () => resolve(out.trim()));
+    child.stdin!.end(JSON.stringify({ hook_event_name: event, session_id: "thread-5", cwd: root }));
+  });
+  let other: Awaited<ReturnType<typeof colleague>> | undefined;
+  try {
+    await client.start();
+    await hook("SessionStart");
+    other = await colleague(agentDir, root);
+    const name = `${path.basename(root)}:codex`;
+    await eventually(async () => new RegExp(`• ${name} `).test((await other!.session.call({ action: "list" })).text), "the session joins from its first hook");
+    await other.session.call({ action: "send", to: name, message: "tests failing on main" });
+    let handed = "";
+    await eventually(async () => (handed = await hook("Stop")) !== "", "a message that couldn't wake it is handed over when its turn ends");
+    assert.match(JSON.parse(handed).reason, /tests failing on main/);
+  } finally {
+    await other?.session.stop();
+    delete process.env.PI_CODING_AGENT_DIR;
+    server.stdin!.end();
+    server.kill("SIGTERM");
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("two Codex sessions under one shared app server each get their own hooks and wakes", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
   const root = mkdtempSync("/tmp/pl-hosts-");
   const agentDir = path.join(root, "agent");

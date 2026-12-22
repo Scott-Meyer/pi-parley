@@ -6,7 +6,7 @@
 // idle agent; everything else is shared.
 import { basename, join } from "node:path";
 import { getAgentDirPath, getParleyDirPath } from "../broker/paths.ts";
-import { askSiblingToRelease, RELEASE_EVENT, serveControl, takeEarlySessionId, type HookRequest, type HookResponse } from "./control.ts";
+import { askSiblingToRelease, hostProcess, RELEASE_EVENT, serveControl, takeEarlySessionId, type HookRequest, type HookResponse } from "./control.ts";
 import { createHostedSession, type Delivery } from "./hosted-session.ts";
 import { PASS_THROUGH_ENV } from "./connect.ts";
 import { serveMcp } from "./mcp.ts";
@@ -28,7 +28,7 @@ export interface Host {
   readonly capabilities?: Record<string, unknown>;
   /** Where the session lives, as a person would say it. */
   app(env: NodeJS.ProcessEnv): string;
-  /** Whether this server's parent serves many sessions (an app server). Its hooks then
+  /** Whether this server's host process serves many sessions (an app server). Its hooks then
    * run with that server's environment, not the session's, so it names nothing. */
   sharedParent?(): boolean;
   /** The host session a tool call comes from, when the host says (Codex: _meta.threadId). */
@@ -56,7 +56,7 @@ export async function serveHost(host: Host): Promise<void> {
   // MCP owns stdout; anything else goes to the host's log.
   console.log = (...args: unknown[]) => console.error(...args);
   forgetInheritedIdentity(process.env);
-  const hostPid = process.ppid;
+  const hostPid = hostProcess().pid;
   const cwd = host.cwd();
 
   // The host session this server serves: from the host at startup (Claude),

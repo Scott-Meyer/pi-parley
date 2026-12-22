@@ -4,6 +4,7 @@
 
 - Parley loads again on Oh My Pi 19 (19.2.1 removed the Pi TUI import it used). `/parley` uses OMP's built-in session picker and message input, and OMP draws its own transcript cards. Pi keeps its existing UI. (Thanks @amodig.)
 - A pi-subagents child session never joins Parley: no tools, no connection, and it isn't listed. It belongs to the session that started it.
+- Claude Code and Codex hooks reach their session's Parley server when `node` is a version manager's shim (Volta). The shim stays running between the host and Parley, so the server and the hooks each filed themselves under a different process and never met: Codex sessions in the ChatGPT app didn't appear until they called the tool, Claude sessions always looked idle, and a message that couldn't wake a session was never handed over at a turn boundary. Folders left by hosts that have exited are now removed.
 
 ## 1.9.1 - 2026-12-01
 

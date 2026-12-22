@@ -1030,7 +1030,7 @@ import { dirname as dirname2, join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // broker/bundle.ts
-var bundledBuild = true ? JSON.parse('{"packageVersion":"1.9.1","sourceId":"ccd9718d7aa48448383c66b3ec5a11367a61aa63e81ff90fdc5a1f8ea8bb5759"}') : void 0;
+var bundledBuild = true ? JSON.parse('{"packageVersion":"1.9.1","sourceId":"2a7d6697839dd9b1c65fc221e7b99451ab141380a385b79b84dfb6725f0eaf82"}') : void 0;
 
 // broker/build.ts
 function getBrokerBuildIdentity(extensionDir = join5(dirname2(fileURLToPath(import.meta.url)), "..")) {
