@@ -14,7 +14,7 @@ import { createMessageReader, writeMessage } from "../broker/framing.ts";
 import { ensureParleyRuntimeDir, getAgentDirPath } from "../broker/paths.ts";
 import { getTsxCliPath, getWindowsBrokerCommandLine, writeWindowsHiddenLauncher } from "../broker/spawn.ts";
 import { getLinkPaths } from "./paths.ts";
-import { bundledScript, nodeCommand } from "../broker/bundle.ts";
+import { bundledBuild, bundledScript, nodeCommand } from "../broker/bundle.ts";
 import type { LinkEvent, LinkRequest, LinkResponse, LinkStatus } from "./protocol.ts";
 
 export type { LinkEvent, LinkHostStatus, LinkStatus } from "./protocol.ts";
@@ -43,7 +43,8 @@ export function linksConfigured(env: NodeJS.ProcessEnv = process.env, byDefault 
 const KEEPER_PATH = join(dirname(fileURLToPath(import.meta.url)), "keeper.ts");
 const EXTENSION_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-function startKeeper(env: NodeJS.ProcessEnv, discoverByDefault: boolean) {
+/** Throws, or tells onError later, when the keeper can't be launched. */
+function startKeeper(env: NodeJS.ProcessEnv, discoverByDefault: boolean, onError: (error: Error) => void) {
   const paths = getLinkPaths(env);
   ensureParleyRuntimeDir(paths.parleyDir);
   const childEnv = {
@@ -51,18 +52,19 @@ function startKeeper(env: NodeJS.ProcessEnv, discoverByDefault: boolean) {
     PI_PARLEY_LINK_DISCOVER_DEFAULT: discoverByDefault ? "1" : "0",
   };
   const bundledKeeper = bundledScript("keeper");
+  if (bundledBuild && !bundledKeeper) throw new Error("this app doesn't include it, and no other session on this computer is running it");
   if (process.platform === "win32") {
     const launcher = writeWindowsHiddenLauncher(
       bundledKeeper ? `"${nodeCommand()}" "${bundledKeeper}"` : getWindowsBrokerCommandLine(KEEPER_PATH, EXTENSION_DIR),
       join(paths.parleyDir, "link-launch.vbs"),
     );
-    spawn("wscript.exe", ["//E:VBScript", launcher], { detached: true, stdio: "ignore", windowsHide: true, env: childEnv }).unref();
+    spawn("wscript.exe", ["//E:VBScript", launcher], { detached: true, stdio: "ignore", windowsHide: true, env: childEnv }).on("error", onError).unref();
     return;
   }
   // Bun hosts (OMP) run the keeper under Node, like the broker.
   spawn(nodeCommand(), bundledKeeper ? [bundledKeeper] : [getTsxCliPath(EXTENSION_DIR), KEEPER_PATH], {
     detached: true, stdio: "ignore", cwd: EXTENSION_DIR, env: childEnv,
-  }).unref();
+  }).on("error", onError).unref();
 }
 
 function connectOnce(path: string): Promise<net.Socket> {
@@ -81,12 +83,14 @@ export async function connectLinkKeeper(options: { env?: NodeJS.ProcessEnv; time
   const deadline = Date.now() + (options.timeoutMs ?? 10_000);
   let socket: net.Socket | undefined;
   let started = false;
+  let launchFailure: Error | undefined;
   while (!socket) {
     try {
       socket = await connectOnce(paths.control);
     } catch (error) {
       if (Date.now() > deadline) throw new Error("Parley's link keeper didn't start", { cause: error });
-      if (!started) { startKeeper(env, options.discoverByDefault === true); started = true; }
+      if (launchFailure) throw new Error(`Parley's link keeper couldn't be started: ${launchFailure.message}`, { cause: launchFailure });
+      if (!started) { startKeeper(env, options.discoverByDefault === true, (failure) => { launchFailure = failure; }); started = true; }
       await new Promise((r) => setTimeout(r, 150));
     }
   }

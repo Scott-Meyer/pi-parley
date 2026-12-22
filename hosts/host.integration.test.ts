@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -197,6 +197,8 @@ if (process.argv.includes("--parley-broker")) {
     return session;
   };
   const one = await make("one"), two = await make("two");
+  // This computer remembers another one to link with, and this app ships no link keeper.
+  console.log("LINK", (await one.call({ action: "link" })).text);
   for (let i = 0; i < 100 && !/• two /.test((await one.call({ action: "list" })).text); i++) await new Promise((r) => setTimeout(r, 150));
   await one.call({ action: "send", to: "two", message: "from the bundle" });
   for (let i = 0; i < 100 && !inbox.some(([to, text]) => to === "two" && text.includes("from the bundle")); i++) await new Promise((r) => setTimeout(r, 150));
@@ -215,15 +217,22 @@ if (process.argv.includes("--parley-broker")) {
     const addonDir = path.dirname(createRequire(import.meta.url).resolve("fs-native-extensions"));
     copyFileSync(path.join(addonDir, "prebuilds", `${process.platform}-${process.arch}`, "fs-native-extensions.node"), path.join(appDir, "lock.node"));
 
-    const env = { ...process.env, PI_CODING_AGENT_DIR: path.join(root, "agent"), PI_PARLEY_LINK_BY_DEFAULT: "0" };
+    // A GUI app: its runtime isn't called node, and node isn't on its PATH.
+    const runtime = path.join(appDir, "app-runtime");
+    copyFileSync(process.execPath, runtime, constants.COPYFILE_FICLONE);
+    const parleyHome = path.join(root, "home", ".pi", "agent", "parley");
+    mkdirSync(parleyHome, { recursive: true });
+    writeFileSync(path.join(parleyHome, "links.json"), JSON.stringify({ version: 1, discover: false, hosts: [{ destination: "somewhere", via: "added" }] }));
+    const env = { ...process.env, HOME: path.join(root, "home"), PATH: "/nonexistent", PI_CODING_AGENT_DIR: path.join(root, "agent"), PI_PARLEY_LINK_BY_DEFAULT: "0" };
     for (const key of Object.keys(env)) if (key.startsWith("FLIGHTDECK_") || key === "PI_PARLEY_SCOPE_ID") delete env[key];
-    const child = spawn(process.execPath, [path.join(appDir, "app.mjs")], { cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(runtime, [path.join(appDir, "app.mjs")], { cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "";
     child.stdout.on("data", (chunk) => { out += chunk; });
     child.stderr.on("data", (chunk) => { err += chunk; });
     const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
     assert.equal(code, 0, err);
     assert.match(out, /DELIVERED/, `${out}\n${err}`);
+    assert.match(out, /LINK Couldn't reach Parley's link keeper: .+/, "a keeper that can't start is said, not fatal");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
