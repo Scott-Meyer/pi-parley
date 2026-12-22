@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Parley loads again on Oh My Pi 19 (19.2.1 removed the Pi TUI import it used). `/parley` uses OMP's built-in session picker and message input, and OMP draws its own transcript cards. Pi keeps its existing UI. (Thanks @amodig.)
+
 ## 1.9.1 - 2026-12-01
 
 - The first message between two sessions is delivered on a long-running computer. Once the broker's record of who has talked to whom reached its size bound (it keeps each pair's last contact so it can tell a session its colleague compacted), every first message between two sessions failed: the sender read `E_DELIVERY_UNKNOWN` (`Client disconnected; delivery may have occurred`) with its name `awaiting broker confirmation`. Messages between sessions that had already talked were unaffected. Depending on timing the message was never delivered, or it was delivered but a reply to it failed with `E_REPLY_TARGET`. The broker now drops the oldest of those records to make room, and a record it can't keep after delivery no longer interrupts the sender. Restart the broker to pick this up.
