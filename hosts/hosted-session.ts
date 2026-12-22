@@ -65,6 +65,10 @@ export interface HostedSessionOptions {
   /** false: don't put the session's id in the process environment. For processes that run
    * several sessions. */
   readonly publishSessionEnv?: boolean;
+  /** true: the tool only messages. It can't link computers over SSH or open projects, and the
+   * session never starts or joins this computer's link keeper. Sessions on computers something
+   * else has linked are still colleagues. Default: the whole tool. */
+  readonly messagingOnly?: boolean;
   /** Parley renamed the session (its agent used `rename`). */
   readonly nameChanged?: (name: string) => void;
 }
@@ -280,6 +284,7 @@ export async function createHostedSession(options: HostedSessionOptions): Promis
     answerOnDelivery: true,
     ...(options.env ? { env: options.env } : {}),
     ...(options.publishSessionEnv === false ? { publishSessionEnv: false } : {}),
+    ...(options.messagingOnly ? { messagingOnly: true } : {}),
   });
   const tool = tools.find((candidate) => candidate.name === "parley");
   if (!tool) throw new Error("Parley registered no parley tool");

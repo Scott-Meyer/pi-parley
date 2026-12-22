@@ -29,7 +29,7 @@ function app() {
   process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
   const sessions: HostedSession[] = [];
   const inboxes = new Map<string, Delivery[]>();
-  const host = async (name: string, options: { deliver?: (delivery: Delivery) => DeliveryOutcome | Promise<DeliveryOutcome> | void; env?: Record<string, string | undefined> } = {}) => {
+  const host = async (name: string, options: { deliver?: (delivery: Delivery) => DeliveryOutcome | Promise<DeliveryOutcome> | void; env?: Record<string, string | undefined>; messagingOnly?: boolean } = {}) => {
     const inbox: Delivery[] = [];
     inboxes.set(name, inbox);
     const session = await createHostedSession({
@@ -39,6 +39,7 @@ function app() {
       stateFile: (id) => path.join(root, "state", `${id}.jsonl`),
       publishSessionEnv: false,
       ...(options.env ? { env: options.env } : {}),
+      ...(options.messagingOnly ? { messagingOnly: true } : {}),
       deliver: (delivery) => {
         const outcome = options.deliver?.(delivery);
         if (!outcome || ("accepted" in outcome && outcome.accepted)) inbox.push(delivery);
@@ -363,6 +364,30 @@ test("a message the host took isn't offered again in this process when its histo
       await alpha.stop(); await beta.stop();
       rmSync(file, { force: true, recursive: true });
     }
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a messaging-only session's tool has no linking or project opening, and refuses them when asked anyway", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
+  const { host, listed, inbox, cleanup } = app();
+  try {
+    const whole = await host("whole", { env: {} });
+    const only = await host("only", { env: {}, messagingOnly: true });
+    const fields = (session: HostedSession) => Object.keys(session.tool.inputSchema.properties as object);
+    const gone = fields(whole).filter((field) => !fields(only).includes(field)).sort();
+    assert.deepEqual(gone, ["discover", "focus", "host", "openProjectPaneIfMissing", "recheck"]);
+    assert.doesNotMatch(JSON.stringify(only.tool), /unlink|over SSH/);
+    assert.match(JSON.stringify(whole.tool), /unlink/);
+    await whole.begin("whole-session"); await only.begin("only-session");
+    await eventually(async () => rows(await listed(only), "whole") === 1, "they see each other");
+    for (const args of [{ action: "link", host: "box" }, { action: "unlink", host: "box" }, { action: "send", cwd: "/tmp", message: "hi", openProjectPaneIfMissing: true }]) {
+      const refused = await only.call(args);
+      assert.equal(refused.isError, true, refused.text);
+      assert.match(refused.text, /Nothing was done/);
+    }
+    assert.equal((await only.call({ action: "send", to: "whole", message: "still here" })).isError, false);
+    await eventually(() => inbox("whole").some((delivery) => /still here/.test(delivery.text)), "messages still arrive");
   } finally {
     await cleanup();
   }

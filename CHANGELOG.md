@@ -8,6 +8,7 @@
 - `pi-parley/host`: a message `deliver` turns down after a while (a promise) is offered again while the session is busy, as one turned down at once already was. A refusal can say `retryAfterMs`, and Parley waits at least that long.
 - `pi-parley/host`: when a session's history can't be saved, a message the host already took isn't offered again in that process, and the session says its history is incomplete. After a restart it can arrive once more: nothing on disk says it was taken.
 - A parley call with a field the tool doesn't have is refused before anything is sent, and says which field was meant (`'text' (use 'message')`). Before, the field was dropped and the rest was sent, so a reply could go out without its answer.
+- `pi-parley/host`: `messagingOnly: true` gives a session a tool that only messages: no `link`, `unlink` or project opening, and the session never starts or joins the link keeper.
 
 ## 1.10.0 - 2026-12-22
 

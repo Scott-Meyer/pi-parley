@@ -79,6 +79,9 @@ export interface ParleyExtensionOptions {
   /** true: a delivery the host has taken is what the model is answering, for hosts that put
    * deliveries straight into the conversation rather than through Pi's context event. */
   readonly answerOnDelivery?: boolean;
+  /** true: only messaging. The tool has no link, unlink or project opening, and this session
+   * never starts or joins the link keeper. */
+  readonly messagingOnly?: boolean;
 }
 
 /** What an incoming delivery says, for a person: the colleague's words, and the message they answer. */
@@ -98,9 +101,11 @@ interface ParleyExtensionConfiguration {
   publishSessionEnv?: boolean;
   identity?: "configured" | "session";
   answerOnDelivery?: boolean;
+  messagingOnly?: boolean;
 }
 
 const PARLEY_ACTIONS = ["list", "list-cwd", "send", "broadcast", "ask", "reply", "pending", "status", "cancel", "rename", "read", "label", "link", "unlink"] as const;
+const LINK_ACTIONS: ReadonlySet<string> = new Set(["link", "unlink"]);
 
 /** Names models reach for, and the field they mean. */
 const FIELD_MEANT: Readonly<Record<string, string>> = {
@@ -890,6 +895,7 @@ function normalizeParleyExtensionOptions(options: ParleyExtensionOptions | undef
     ...(options.publishSessionEnv === false ? { publishSessionEnv: false } : {}),
     ...(options.identity ? { identity: options.identity } : {}),
     ...(options.answerOnDelivery ? { answerOnDelivery: true } : {}),
+    ...(options.messagingOnly ? { messagingOnly: true } : {}),
   });
 }
 
@@ -903,6 +909,7 @@ function configureParleyExtension(
   if (options.publishSessionEnv === false) configuration.publishSessionEnv = false;
   if (options.identity) configuration.identity = options.identity;
   if (options.answerOnDelivery) configuration.answerOnDelivery = true;
+  if (options.messagingOnly) configuration.messagingOnly = true;
   const resolver = options.resolvePresenceName;
   if (!resolver || resolver === configuration.resolvePresenceName) return;
   if (configuration.resolvePresenceName) {
@@ -3064,7 +3071,7 @@ function installParleyExtension(
     }
     startSessionRuntime(ctx);
     try { linkSessionInteractive = ctx.hasUI === true; } catch { linkSessionInteractive = false; }
-    links.start(sessionEnv());
+    if (!configuration.messagingOnly) links.start(sessionEnv());
   });
 
   pi.on("session_shutdown", async () => {
@@ -4068,6 +4075,11 @@ function installParleyExtension(
     })),
   };
   const parleyToolSchema = Type.Object(parleyToolParameters);
+  const { host: _host, recheck: _recheck, discover: _discover, openProjectPaneIfMissing: _open, focus: _focus, ...messagingParameters } = parleyToolParameters;
+  // What this session's tool offers, and so what execute() takes.
+  const offeredParameters = configuration.messagingOnly
+    ? { ...messagingParameters, action: StringEnum(PARLEY_ACTIONS.filter((action) => !LINK_ACTIONS.has(action)), { description: "Parley operation." }) }
+    : parleyToolParameters;
 
   registerTool(defineTool({
     name: PARLEY_TOOL_NAME,
@@ -4087,13 +4099,13 @@ function installParleyExtension(
 • link: Links this computer with others over SSH, so their sessions appear here. host adds one, as you'd give it to ssh, and links it now; recheck checks again (host, or everything); discover: true links computers this one has ssh connections to automatically. With none of these, shows the links.
 • unlink: Unlinks one computer and forgets it.
 
-Sessions and messages are named the way people would name them: a session by its name (name~2 when a different session later took a name you've already seen), a message by its number here, like #12. Use references as shown; parley keeps each one attached to what it first named. Receipts include sender and recipient, the message reference, delivery state, and nearby conversation context. Endpoint acceptance is not an acknowledgement from the colleague.`,
+Sessions and messages are named the way people would name them: a session by its name (name~2 when a different session later took a name you've already seen), a message by its number here, like #12. Use references as shown; parley keeps each one attached to what it first named. Receipts include sender and recipient, the message reference, delivery state, and nearby conversation context. Endpoint acceptance is not an acknowledgement from the colleague.`.replace(configuration.messagingOnly ? /^• (?:un)?link: .*\n/gm : /$^/, ""),
     promptSnippet: "Communicate with other Pi sessions.",
     promptGuidelines: [
       "Parley messages can wake colleagues; broadcasts reach every visible local peer.",
     ],
 
-    parameters: parleyToolSchema,
+    parameters: Type.Object(offeredParameters) as typeof parleyToolSchema,
 
     async execute(_toolCallId, modelParams, _signal, _onUpdate, ctx) {
       const actionGeneration = runtimeGeneration;
@@ -4104,7 +4116,9 @@ Sessions and messages are named the way people would name them: a session by its
       const sentTo = modelParams.to;
       const sentTargets = modelParams.targets;
       modelParams = withoutPlaceholders(modelParams);
-      const notUnderstood = unknownFields(modelParams, Object.keys(parleyToolParameters));
+      const notUnderstood = configuration.messagingOnly && LINK_ACTIONS.has(modelParams.action)
+        ? `${modelParams.action} isn't available here: in this app, parley only messages.`
+        : unknownFields(modelParams, Object.keys(offeredParameters));
       if (notUnderstood) {
         return attachSelfProfile(presentToolResult({ content: [{ type: "text" as const, text: `${notUnderstood} Nothing was done.` }], details: { error: true } }, { book }));
       }
