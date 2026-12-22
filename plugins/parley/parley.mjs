@@ -30,7 +30,7 @@ function nodeCommand(execPath = process.execPath) {
 var bundledBuild;
 var init_bundle = __esm({
   "broker/bundle.ts"() {
-    bundledBuild = true ? JSON.parse('{"packageVersion":"1.10.0","sourceId":"ad99524073bc0854860ea3f56b36124048b0fdd62a4d9b2171f4796c823dbad1"}') : void 0;
+    bundledBuild = true ? JSON.parse('{"packageVersion":"1.10.0","sourceId":"ab522cd1a0983147cfdbfd8ed616ad5ca202a320f13d7c1600b9552bb8397ec1"}') : void 0;
   }
 });
 
@@ -9704,15 +9704,32 @@ function loadNativeLocks() {
     }
   };
 }
+function openLocked(file) {
+  const flags = constants.O_RDWR | constants.O_CREAT;
+  if (process.platform === "darwin") {
+    try {
+      return openSync(file, flags | DARWIN_O_EXLOCK | constants.O_NONBLOCK, 384);
+    } catch (error) {
+      if (error.code === "EAGAIN") return null;
+      throw error;
+    }
+  }
+  const fd = openSync(file, flags, 384);
+  let locked = false;
+  try {
+    locked = nativeLocks().tryLock(fd);
+    return locked ? fd : null;
+  } finally {
+    if (!locked) closeSync(fd);
+  }
+}
 function tryAcquireProcessLock(directory) {
   mkdirSync3(directory, { recursive: true, mode: 448 });
-  const fd = openSync(path.join(directory, ".process.lock"), constants.O_RDWR | constants.O_CREAT, 384);
+  const fd = openLocked(path.join(directory, ".process.lock"));
+  if (fd === null) return Object.freeze({ status: "occupied", owner: readDiagnosticOwner(directory) });
   let retained = false;
   try {
     if (!fstatSync(fd).isFile()) throw new Error("Process lock must be a regular file");
-    if (!nativeLocks().tryLock(fd)) {
-      return Object.freeze({ status: "occupied", owner: readDiagnosticOwner(directory) });
-    }
     const owner = Object.freeze({
       pid: process.pid,
       claimId: randomUUID2(),
@@ -9728,7 +9745,7 @@ function tryAcquireProcessLock(directory) {
         const ownedDescriptor = descriptor;
         descriptor = null;
         try {
-          nativeLocks().unlock(ownedDescriptor);
+          if (process.platform !== "darwin") nativeLocks().unlock(ownedDescriptor);
         } finally {
           closeSync(ownedDescriptor);
         }
@@ -9763,10 +9780,11 @@ function readDiagnosticOwner(directory) {
     }
   }
 }
-var loadedNativeLocks;
+var DARWIN_O_EXLOCK, loadedNativeLocks;
 var init_process_lock = __esm({
   "broker/process-lock.ts"() {
     init_host_process();
+    DARWIN_O_EXLOCK = 32;
   }
 });
 
@@ -11007,7 +11025,7 @@ function linksConfigured(env = process.env, byDefault = false) {
   if (Array.isArray(parsed?.hosts) && parsed.hosts.length > 0) return true;
   return typeof parsed?.discover === "boolean" ? parsed.discover : byDefault;
 }
-function startKeeper(env, discoverByDefault) {
+function startKeeper(env, discoverByDefault, onError) {
   const paths = getLinkPaths(env);
   ensureParleyRuntimeDir(paths.parleyDir);
   const childEnv = {
@@ -11017,12 +11035,13 @@ function startKeeper(env, discoverByDefault) {
     PI_PARLEY_LINK_DISCOVER_DEFAULT: discoverByDefault ? "1" : "0"
   };
   const bundledKeeper = bundledScript("keeper");
+  if (bundledBuild && !bundledKeeper) throw new Error("this app doesn't include it, and no other session on this computer is running it");
   if (process.platform === "win32") {
     const launcher = writeWindowsHiddenLauncher(
       bundledKeeper ? `"${nodeCommand()}" "${bundledKeeper}"` : getWindowsBrokerCommandLine(KEEPER_PATH, EXTENSION_DIR2),
       join7(paths.parleyDir, "link-launch.vbs")
     );
-    spawn2("wscript.exe", ["//E:VBScript", launcher], { detached: true, stdio: "ignore", windowsHide: true, env: childEnv }).unref();
+    spawn2("wscript.exe", ["//E:VBScript", launcher], { detached: true, stdio: "ignore", windowsHide: true, env: childEnv }).on("error", onError).unref();
     return;
   }
   spawn2(nodeCommand(), bundledKeeper ? [bundledKeeper] : [getTsxCliPath(EXTENSION_DIR2), KEEPER_PATH], {
@@ -11030,7 +11049,7 @@ function startKeeper(env, discoverByDefault) {
     stdio: "ignore",
     cwd: EXTENSION_DIR2,
     env: childEnv
-  }).unref();
+  }).on("error", onError).unref();
 }
 function connectOnce(path2) {
   return new Promise((resolve4, reject) => {
@@ -11048,13 +11067,17 @@ async function connectLinkKeeper(options2 = {}) {
   const deadline = Date.now() + (options2.timeoutMs ?? 1e4);
   let socket;
   let started = false;
+  let launchFailure;
   while (!socket) {
     try {
       socket = await connectOnce(paths.control);
     } catch (error) {
       if (Date.now() > deadline) throw new Error("Parley's link keeper didn't start", { cause: error });
+      if (launchFailure) throw new Error(`Parley's link keeper couldn't be started: ${launchFailure.message}`, { cause: launchFailure });
       if (!started) {
-        startKeeper(env, options2.discoverByDefault === true);
+        startKeeper(env, options2.discoverByDefault === true, (failure) => {
+          launchFailure = failure;
+        });
         started = true;
       }
       await new Promise((r) => setTimeout(r, 150));
@@ -11139,6 +11162,60 @@ var init_client2 = __esm({
   }
 });
 
+// link/ssh.ts
+function parseSshDestination(input) {
+  const tokens = input.trim().replace(/^ssh\s+/, "").split(/\s+/).filter(Boolean);
+  const options2 = [];
+  let host2;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (host2 === void 0 && token.startsWith("-") && token.length > 1) {
+      const letter = token[1];
+      if (KEPT_FLAGS.includes(letter) && token.length === 2) {
+        options2.push(token);
+        continue;
+      }
+      if (!KEPT_OPTIONS_WITH_VALUE.includes(letter)) return void 0;
+      const value = token.length > 2 ? token.slice(2) : tokens[++i];
+      if (value === void 0 || letter === "o" && !keptOption(letter, value)) return void 0;
+      options2.push(`-${letter}`, value);
+      continue;
+    }
+    if (host2 !== void 0) return void 0;
+    host2 = token;
+  }
+  if (!host2 || host2.startsWith("-")) return void 0;
+  return Object.freeze({ options: Object.freeze(options2), host: host2 });
+}
+function parseAgentDestination(input) {
+  const destination = parseSshDestination(input);
+  if (!destination || !PLAIN_NAME.test(destination.host)) return void 0;
+  for (let i = 0; i < destination.options.length; i++) {
+    const letter = destination.options[i][1];
+    if (KEPT_FLAGS.includes(letter)) continue;
+    const value = destination.options[++i];
+    if (!AGENT_OPTIONS_WITH_VALUE.includes(letter) || !value || !PLAIN_NAME.test(value)) return void 0;
+  }
+  return destination;
+}
+function keptOption(letter, value) {
+  if (KEPT_FLAGS.includes(letter)) return value === void 0;
+  if (!KEPT_OPTIONS_WITH_VALUE.includes(letter) || value === void 0) return false;
+  if (letter === "o") return KEPT_CONFIG.test(value);
+  if (letter === "F") return !/^(\/tmp\/|\/var\/folders\/|\/private\/|[A-Za-z]:\\.*\\Temp\\)/i.test(value);
+  return true;
+}
+var AGENT_OPTIONS_WITH_VALUE, PLAIN_NAME, KEPT_OPTIONS_WITH_VALUE, KEPT_FLAGS, KEPT_CONFIG;
+var init_ssh = __esm({
+  "link/ssh.ts"() {
+    AGENT_OPTIONS_WITH_VALUE = "iJlp";
+    PLAIN_NAME = /^[A-Za-z0-9_.~/@:,[\]%+][A-Za-z0-9_.~/@:,[\]%+-]*$/;
+    KEPT_OPTIONS_WITH_VALUE = "BFiJlop";
+    KEPT_FLAGS = "46";
+    KEPT_CONFIG = /^(user|port|hostname|proxyjump|proxycommand|identityfile|identitiesonly|certificatefile|identityagent|addressfamily|bindaddress|bindinterface|hostkeyalias|userknownhostsfile)\s*[= ]/i;
+  }
+});
+
 // link/session.ts
 function hostSentence(host2) {
   switch (host2.state) {
@@ -11158,6 +11235,7 @@ var CONFIG_CHECK_MS, SessionLinks, LINK_USAGE;
 var init_session = __esm({
   "link/session.ts"() {
     init_client2();
+    init_ssh();
     CONFIG_CHECK_MS = 15e3;
     SessionLinks = class {
       /** notify reaches the person only (UI), never the model. byDefault says whether
@@ -11243,6 +11321,9 @@ ${describeLinks(response.status)}` : describeLinks(response.status),
         if (params.action === "unlink") {
           if (!host2) return Promise.resolve({ ok: false, text: "unlink needs host." });
           return this.run({ type: "remove", destination: host2 });
+        }
+        if (host2 && !params.recheck && !parseAgentDestination(host2)) {
+          return Promise.resolve({ ok: false, text: "link takes an ssh alias or user@host, with -p, -l, -i, -J, -4 or -6 if needed. For other ssh settings, the person can put them under an alias in ~/.ssh/config, or use /parley link add. Nothing was linked." });
         }
         return (async () => {
           let last;
@@ -11865,6 +11946,16 @@ var init_project_agent = __esm({
 import { randomUUID as randomUUID6 } from "crypto";
 import { resolve as resolvePath } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
+function unknownFields(params, known) {
+  const plain = (field) => field.toLowerCase().replace(/[^a-z]/g, "");
+  const unknown = Object.keys(params).filter((field) => !known.includes(field) && params[field] !== void 0 && params[field] !== null);
+  if (unknown.length === 0) return void 0;
+  const words = unknown.map((field) => {
+    const meant = known.find((name) => plain(name) === plain(field)) ?? FIELD_MEANT[plain(field)];
+    return meant && known.includes(meant) ? `'${field}' (use '${meant}')` : `'${field}'`;
+  });
+  return `parley has no ${words.join(", ")} field${unknown.length > 1 ? "s" : ""}.`;
+}
 function sessionPlace(env = process.env) {
   if (env.FLIGHTDECK_TAB_ID?.trim() || env.FLIGHTDECK_PANE_ID?.trim()) return "FlightDeck";
   if (env.HERDR_ENV === "1") return "herdr";
@@ -12396,7 +12487,8 @@ function normalizeParleyExtensionOptions(options2) {
     ...options2.env ? { env: Object.freeze({ ...options2.env }) } : {},
     ...options2.publishSessionEnv === false ? { publishSessionEnv: false } : {},
     ...options2.identity ? { identity: options2.identity } : {},
-    ...options2.answerOnDelivery ? { answerOnDelivery: true } : {}
+    ...options2.answerOnDelivery ? { answerOnDelivery: true } : {},
+    ...options2.messagingOnly ? { messagingOnly: true } : {}
   });
 }
 function configureParleyExtension(configuration, options2) {
@@ -12406,6 +12498,7 @@ function configureParleyExtension(configuration, options2) {
   if (options2.publishSessionEnv === false) configuration.publishSessionEnv = false;
   if (options2.identity) configuration.identity = options2.identity;
   if (options2.answerOnDelivery) configuration.answerOnDelivery = true;
+  if (options2.messagingOnly) configuration.messagingOnly = true;
   const resolver = options2.resolvePresenceName;
   if (!resolver || resolver === configuration.resolvePresenceName) return;
   if (configuration.resolvePresenceName) {
@@ -12689,8 +12782,11 @@ The earlier message is no longer the current request; prior work is not undone.`
       return "held";
     }
     try {
-      pi.sendMessage(envelope, idle ? { triggerTurn: wake } : { deliverAs: "steer", triggerTurn: wake });
+      const deciding = pi.sendMessage(envelope, idle ? { triggerTurn: wake } : { deliverAs: "steer", triggerTurn: wake });
       notWithHost.delete(key);
+      if (deciding instanceof Promise) deciding.then(confirmPersistedInbound, () => {
+        if (pendingHostEnvelopes.has(key)) notWithHost.add(key);
+      });
       return "handed";
     } catch {
       notWithHost.add(key);
@@ -14275,7 +14371,7 @@ Observed local session: ${target2.session ? references.current.sessionRef(target
     } catch {
       linkSessionInteractive = false;
     }
-    links.start(sessionEnv());
+    if (!configuration.messagingOnly) links.start(sessionEnv());
   });
   pi.on("session_shutdown", async () => {
     unsubscribeExtensionRegister();
@@ -15071,6 +15167,85 @@ ${lines.join("\n")}`;
     const queued = outcome?.delivery === "queued" && outcome.messageId ? ` ${references.current.messageRef(outcome.messageId)} is queued for ${addressed}; if you meant ${successor}, cancel ${references.current.messageRef(outcome.messageId)} before sending to ${successor}.` : "";
     return `${addressed} is not currently reachable. A different session, ${successor}, now uses that name; address ${successor} explicitly if you mean it. Parley did not redirect this.${queued}`;
   }
+  const parleyToolParameters = {
+    action: StringEnum(PARLEY_ACTIONS, {
+      description: "Parley operation."
+    }),
+    profile: typebox_exports.Optional(typebox_exports.Object({
+      name: typebox_exports.Optional(typebox_exports.String({
+        description: "Name for an unnamed or profile-managed session; does not replace a user-set name."
+      })),
+      description: typebox_exports.Optional(typebox_exports.Union([
+        typebox_exports.String(),
+        typebox_exports.Null()
+      ], {
+        description: "Current focus (5-9 words). A new description replaces the old one. Display metadata, not routing identity."
+      }))
+    }, {
+      description: "Optional self-profile update."
+    })),
+    to: typebox_exports.Optional(typebox_exports.String({
+      description: "One session, by the reference shown in list, receipts, or messages. For send/ask with cwd, omit to target the sole live session in that cwd or the newly opened project-pane session. For 'reply', narrows which sender you are answering. For 'broadcast', a pattern over references, where * matches anything: flightdeck:* (that workspace here), build-vm:* (everyone on that computer), * (everyone visible, every computer)."
+    })),
+    targets: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String(), {
+      maxItems: MAX_EXPLICIT_SEND_TARGETS,
+      description: "For 'send', several session references. Each receives an independent message and outcome; with 'to' as well, everyone named is included. Not combined with cwd targeting, replyTo, supersedes, or retryOf. Ignored by other actions."
+    })),
+    message: typebox_exports.Optional(typebox_exports.String({
+      description: "Message to send (for 'send', 'broadcast', 'ask', or 'reply' action)"
+    })),
+    attachments: typebox_exports.Optional(typebox_exports.Array(typebox_exports.Object({
+      type: StringEnum(["file", "snippet", "context"]),
+      name: typebox_exports.String(),
+      content: typebox_exports.String(),
+      language: typebox_exports.Optional(typebox_exports.String())
+    }), { description: "Inline text snapshots; no files are created in the receiving workspace." })),
+    replyTo: typebox_exports.Optional(typebox_exports.String({
+      description: "Message reference (like #12) to reply to, for threading or answering an ask."
+    })),
+    messageId: typebox_exports.Optional(typebox_exports.String({
+      description: "Message reference (like #12) for read, cancel, or label."
+    })),
+    label: typebox_exports.Optional(typebox_exports.String({
+      description: "A one-word local name for a message, like review or notes. With 'label', names the existing message in messageId; with send or ask, names the new message. Usable anywhere a message reference is."
+    })),
+    supersedes: typebox_exports.Optional(typebox_exports.String({
+      description: "Reference of your earlier send/ask that this one replaces. Only works for the same sender and receiver."
+    })),
+    retryOf: typebox_exports.Optional(typebox_exports.String({
+      description: "Reference of an earlier send/ask this is a user-authored retry of. A retry is always a new message with its own reference."
+    })),
+    cwd: typebox_exports.Optional(typebox_exports.String({
+      description: "Working directory filter for 'list-cwd'. For send/ask, scopes target lookup to that directory; omit 'to' to target the sole live peer there. For 'broadcast', only sessions in that directory. Absolute, or relative to the current session's cwd; '.' means the current cwd."
+    })),
+    app: typebox_exports.Optional(typebox_exports.String({
+      description: "For 'broadcast', only sessions living in matching apps, a pattern over the app shown in list where * matches anything: Pi*, Claude*, Codex*."
+    })),
+    blocking: typebox_exports.Optional(typebox_exports.Boolean({
+      description: "For 'ask', true waits for the answer in this tool call (default); false returns immediately and delivers the answer as an incoming message."
+    })),
+    openProjectPaneIfMissing: typebox_exports.Optional(typebox_exports.Boolean({
+      description: "For send/ask with cwd, launch Pi in that project through a registered generic project launcher when no matching live session exists."
+    })),
+    focus: typebox_exports.Optional(typebox_exports.Boolean({
+      description: "For openProjectPaneIfMissing, focus the new terminal when the launcher supports it. Defaults to true."
+    })),
+    name: typebox_exports.Optional(typebox_exports.String({
+      description: "Canonical self-name for 'rename'."
+    })),
+    host: typebox_exports.Optional(typebox_exports.String({
+      description: "For link/unlink: another computer, as you'd give it to ssh (an alias, user@host, optionally -p/-l/-i/-J)."
+    })),
+    recheck: typebox_exports.Optional(typebox_exports.Boolean({
+      description: "For link: check again now."
+    })),
+    discover: typebox_exports.Optional(typebox_exports.Boolean({
+      description: "For link: turn automatic linking of computers this one has ssh connections to on or off."
+    }))
+  };
+  const parleyToolSchema = typebox_exports.Object(parleyToolParameters);
+  const { host: _host, recheck: _recheck, discover: _discover, openProjectPaneIfMissing: _open, focus: _focus, ...messagingParameters } = parleyToolParameters;
+  const offeredParameters = configuration.messagingOnly ? { ...messagingParameters, action: StringEnum(PARLEY_ACTIONS.filter((action) => !LINK_ACTIONS.has(action)), { description: "Parley operation." }) } : parleyToolParameters;
   registerTool(defineTool({
     name: PARLEY_TOOL_NAME,
     label: "Parley",
@@ -15089,87 +15264,12 @@ ${lines.join("\n")}`;
 \u2022 link: Links this computer with others over SSH, so their sessions appear here. host adds one, as you'd give it to ssh, and links it now; recheck checks again (host, or everything); discover: true links computers this one has ssh connections to automatically. With none of these, shows the links.
 \u2022 unlink: Unlinks one computer and forgets it.
 
-Sessions and messages are named the way people would name them: a session by its name (name~2 when a different session later took a name you've already seen), a message by its number here, like #12. Use references as shown; parley keeps each one attached to what it first named. Receipts include sender and recipient, the message reference, delivery state, and nearby conversation context. Endpoint acceptance is not an acknowledgement from the colleague.`,
+Sessions and messages are named the way people would name them: a session by its name (name~2 when a different session later took a name you've already seen), a message by its number here, like #12. Use references as shown; parley keeps each one attached to what it first named. Receipts include sender and recipient, the message reference, delivery state, and nearby conversation context. Endpoint acceptance is not an acknowledgement from the colleague.`.replace(configuration.messagingOnly ? /^• (?:un)?link: .*\n/gm : /$^/, ""),
     promptSnippet: "Communicate with other Pi sessions.",
     promptGuidelines: [
       "Parley messages can wake colleagues; broadcasts reach every visible local peer."
     ],
-    parameters: typebox_exports.Object({
-      action: StringEnum(["list", "list-cwd", "send", "broadcast", "ask", "reply", "pending", "status", "cancel", "rename", "read", "label", "link", "unlink"], {
-        description: "Parley operation."
-      }),
-      profile: typebox_exports.Optional(typebox_exports.Object({
-        name: typebox_exports.Optional(typebox_exports.String({
-          description: "Name for an unnamed or profile-managed session; does not replace a user-set name."
-        })),
-        description: typebox_exports.Optional(typebox_exports.Union([
-          typebox_exports.String(),
-          typebox_exports.Null()
-        ], {
-          description: "Current focus (5-9 words). A new description replaces the old one. Display metadata, not routing identity."
-        }))
-      }, {
-        description: "Optional self-profile update."
-      })),
-      to: typebox_exports.Optional(typebox_exports.String({
-        description: "One session, by the reference shown in list, receipts, or messages. For send/ask with cwd, omit to target the sole live session in that cwd or the newly opened project-pane session. For 'reply', narrows which sender you are answering. For 'broadcast', a pattern over references, where * matches anything: flightdeck:* (that workspace here), build-vm:* (everyone on that computer), * (everyone visible, every computer)."
-      })),
-      targets: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String(), {
-        maxItems: MAX_EXPLICIT_SEND_TARGETS,
-        description: "For 'send', several session references. Each receives an independent message and outcome; with 'to' as well, everyone named is included. Not combined with cwd targeting, replyTo, supersedes, or retryOf. Ignored by other actions."
-      })),
-      message: typebox_exports.Optional(typebox_exports.String({
-        description: "Message to send (for 'send', 'broadcast', 'ask', or 'reply' action)"
-      })),
-      attachments: typebox_exports.Optional(typebox_exports.Array(typebox_exports.Object({
-        type: StringEnum(["file", "snippet", "context"]),
-        name: typebox_exports.String(),
-        content: typebox_exports.String(),
-        language: typebox_exports.Optional(typebox_exports.String())
-      }), { description: "Inline text snapshots; no files are created in the receiving workspace." })),
-      replyTo: typebox_exports.Optional(typebox_exports.String({
-        description: "Message reference (like #12) to reply to, for threading or answering an ask."
-      })),
-      messageId: typebox_exports.Optional(typebox_exports.String({
-        description: "Message reference (like #12) for read, cancel, or label."
-      })),
-      label: typebox_exports.Optional(typebox_exports.String({
-        description: "A one-word local name for a message, like review or notes. With 'label', names the existing message in messageId; with send or ask, names the new message. Usable anywhere a message reference is."
-      })),
-      supersedes: typebox_exports.Optional(typebox_exports.String({
-        description: "Reference of your earlier send/ask that this one replaces. Only works for the same sender and receiver."
-      })),
-      retryOf: typebox_exports.Optional(typebox_exports.String({
-        description: "Reference of an earlier send/ask this is a user-authored retry of. A retry is always a new message with its own reference."
-      })),
-      cwd: typebox_exports.Optional(typebox_exports.String({
-        description: "Working directory filter for 'list-cwd'. For send/ask, scopes target lookup to that directory; omit 'to' to target the sole live peer there. For 'broadcast', only sessions in that directory. Absolute, or relative to the current session's cwd; '.' means the current cwd."
-      })),
-      app: typebox_exports.Optional(typebox_exports.String({
-        description: "For 'broadcast', only sessions living in matching apps, a pattern over the app shown in list where * matches anything: Pi*, Claude*, Codex*."
-      })),
-      blocking: typebox_exports.Optional(typebox_exports.Boolean({
-        description: "For 'ask', true waits for the answer in this tool call (default); false returns immediately and delivers the answer as an incoming message."
-      })),
-      openProjectPaneIfMissing: typebox_exports.Optional(typebox_exports.Boolean({
-        description: "For send/ask with cwd, launch Pi in that project through a registered generic project launcher when no matching live session exists."
-      })),
-      focus: typebox_exports.Optional(typebox_exports.Boolean({
-        description: "For openProjectPaneIfMissing, focus the new terminal when the launcher supports it. Defaults to true."
-      })),
-      name: typebox_exports.Optional(typebox_exports.String({
-        description: "Canonical self-name for 'rename'."
-      })),
-      host: typebox_exports.Optional(typebox_exports.String({
-        description: "For link/unlink: another computer, as you'd give it to ssh (an alias, user@host, optionally -p/-l/-i/-J/-F/-o)."
-      })),
-      recheck: typebox_exports.Optional(typebox_exports.Boolean({
-        description: "For link: check again now."
-      })),
-      discover: typebox_exports.Optional(typebox_exports.Boolean({
-        description: "For link: turn automatic linking of computers this one has ssh connections to on or off."
-      }))
-    }),
+    parameters: typebox_exports.Object(offeredParameters),
     async execute(_toolCallId, modelParams, _signal, _onUpdate, ctx) {
       const actionGeneration = runtimeGeneration;
       const book = references.current;
@@ -15178,6 +15278,10 @@ Sessions and messages are named the way people would name them: a session by its
         const sentTo = modelParams.to;
         const sentTargets = modelParams.targets;
         modelParams = withoutPlaceholders(modelParams);
+        const notUnderstood = configuration.messagingOnly && LINK_ACTIONS.has(modelParams.action) ? `${modelParams.action} isn't available here: in this app, parley only messages.` : unknownFields(modelParams, Object.keys(offeredParameters));
+        if (notUnderstood) {
+          return attachSelfProfile(presentToolResult({ content: [{ type: "text", text: `${notUnderstood} Nothing was done.` }], details: { error: true } }, { book }));
+        }
         const ignoredTargets = modelParams.action !== "send" && Array.isArray(sentTargets) && modelParams.targets === void 0 && sentTargets.some((target2) => typeof target2 === "string" && target2.trim() && target2.trim().toLowerCase() !== (typeof sentTo === "string" ? sentTo.trim().toLowerCase() : "")) ? sentTargets : void 0;
         if (modelParams.action === "broadcast" && ignoredTargets) {
           return attachSelfProfile(presentToolResult({ content: [{ type: "text", text: `Nothing was broadcast: broadcast doesn't take 'targets' (${JSON.stringify(ignoredTargets)}). To reach those sessions, send to them with targets; to reach a group, broadcast with 'to' as a pattern (flightdeck:*), 'cwd' or 'app'.` }], details: { error: true } }, { book }));
@@ -16492,7 +16596,7 @@ function rowExpanded(context, expanded) {
   const clicked = context?.state?.clickedOpen;
   return clicked ?? Boolean(context?.expanded || expanded);
 }
-var verbatim, PARLEY_TOOL_NAME, SUBAGENT_CONTROL_PARLEY_EVENT, SUBAGENT_RESULT_PARLEY_EVENT, SUBAGENT_RESULT_PARLEY_DELIVERY_EVENT, INBOUND_MESSAGE_DEDUPE_MAX, INBOUND_MESSAGE_DEDUPE_RETENTION_MS, MAX_EXPLICIT_SEND_TARGETS, SEND_FANOUT_CONCURRENCY, COMPACTION_STATUS_FAILSAFE_MS, DEFAULT_UNNAMED_SESSION_ALIAS_PREFIX, SUBAGENT_ORCHESTRATOR_TARGET_ENV, SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV, PARLEY_SESSION_ID_ENV, STABLE_PARLEY_SESSION_ID_ENV, SUBAGENT_RUN_ID_ENV, SUBAGENT_CHILD_AGENT_ENV, SUBAGENT_CHILD_INDEX_ENV, SUBAGENT_PARLEY_SESSION_NAME_ENV, SUBAGENT_SUPERVISOR_CHANNEL_DIR_ENV, SESSION_PRESENCE_NAME_CONTEXT, PARLEY_EXTENSION_RUNTIME_CLAIM_EVENT, PARLEY_COMMAND_VERBS;
+var verbatim, PARLEY_ACTIONS, LINK_ACTIONS, FIELD_MEANT, PARLEY_TOOL_NAME, SUBAGENT_CONTROL_PARLEY_EVENT, SUBAGENT_RESULT_PARLEY_EVENT, SUBAGENT_RESULT_PARLEY_DELIVERY_EVENT, INBOUND_MESSAGE_DEDUPE_MAX, INBOUND_MESSAGE_DEDUPE_RETENTION_MS, MAX_EXPLICIT_SEND_TARGETS, SEND_FANOUT_CONCURRENCY, COMPACTION_STATUS_FAILSAFE_MS, DEFAULT_UNNAMED_SESSION_ALIAS_PREFIX, SUBAGENT_ORCHESTRATOR_TARGET_ENV, SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV, PARLEY_SESSION_ID_ENV, STABLE_PARLEY_SESSION_ID_ENV, SUBAGENT_RUN_ID_ENV, SUBAGENT_CHILD_AGENT_ENV, SUBAGENT_CHILD_INDEX_ENV, SUBAGENT_PARLEY_SESSION_NAME_ENV, SUBAGENT_SUPERVISOR_CHANNEL_DIR_ENV, SESSION_PRESENCE_NAME_CONTEXT, PARLEY_EXTENSION_RUNTIME_CLAIM_EVENT, PARLEY_COMMAND_VERBS;
 var init_parley_extension = __esm({
   "parley-extension.ts"() {
     init_build();
@@ -16516,6 +16620,22 @@ var init_parley_extension = __esm({
     init_project_agent();
     init_session_profile();
     verbatim = (text) => ReferenceBook.verbatim(text);
+    PARLEY_ACTIONS = ["list", "list-cwd", "send", "broadcast", "ask", "reply", "pending", "status", "cancel", "rename", "read", "label", "link", "unlink"];
+    LINK_ACTIONS = /* @__PURE__ */ new Set(["link", "unlink"]);
+    FIELD_MEANT = {
+      text: "message",
+      content: "message",
+      body: "message",
+      question: "message",
+      answer: "message",
+      reply: "message",
+      recipient: "to",
+      target: "to",
+      session: "to",
+      peer: "to",
+      inreplyto: "replyTo",
+      wait: "blocking"
+    };
     PARLEY_TOOL_NAME = "parley";
     SUBAGENT_CONTROL_PARLEY_EVENT = "subagent:control-parley";
     SUBAGENT_RESULT_PARLEY_EVENT = "subagent:result-parley";
@@ -20398,6 +20518,13 @@ async function createHostedSession(options2) {
     if (stateFile) appendFileSync(stateFile, `${JSON.stringify(entry)}
 `, { mode: 384 });
   };
+  const recordAfterTheFact = (entry) => {
+    try {
+      record(entry);
+    } catch (error) {
+      console.error(`[parley] couldn't save this session's history: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   let sessionName;
   let app;
   let busy = false;
@@ -20409,7 +20536,7 @@ async function createHostedSession(options2) {
   const refused = /* @__PURE__ */ new Map();
   const renamed = (name) => {
     sessionName = name;
-    record({ kind: "name", name, at: (/* @__PURE__ */ new Date()).toISOString() });
+    recordAfterTheFact({ kind: "name", name, at: (/* @__PURE__ */ new Date()).toISOString() });
     void emit("session_info_changed", { type: "session_info_changed", name });
   };
   const handOver = (message, delivery) => {
@@ -20420,12 +20547,12 @@ async function createHostedSession(options2) {
     if (backoff && Date.now() < backoff.retryAt) throw new Error("The host isn't taking this message yet");
     const accept = () => {
       if (key) refused.delete(key);
-      record({ kind: "message", message, at: (/* @__PURE__ */ new Date()).toISOString() });
+      recordAfterTheFact({ kind: "message", message, at: (/* @__PURE__ */ new Date()).toISOString() });
     };
-    const refuse = (reason2) => {
+    const refuse = (reason2, retryAfterMs = 0) => {
       if (!key) return;
       const waitMs = Math.min(RETRY_MAX_MS, backoff ? backoff.waitMs * 2 : RETRY_FIRST_MS);
-      refused.set(key, { retryAt: Date.now() + waitMs, waitMs });
+      refused.set(key, { retryAt: Date.now() + Math.max(waitMs, retryAfterMs), waitMs });
       return reason2;
     };
     if (!text.trim()) {
@@ -20442,25 +20569,23 @@ async function createHostedSession(options2) {
     });
     if (outcome && typeof outcome.then === "function") {
       if (key) deciding.add(key);
-      void outcome.then(
+      return outcome.then(
         (result2) => {
           if (result2.accepted) accept();
-          else refuse(result2.reason);
+          else return refuse(result2.reason, result2.retryAfterMs);
         },
-        (error) => {
-          refuse(error instanceof Error ? error.message : String(error));
-        }
-      ).finally(() => {
+        (error) => refuse(error instanceof Error ? error.message : String(error))
+      ).then((reason2) => {
         if (key) deciding.delete(key);
+        if (reason2 !== void 0) throw new Error(reason2);
       });
-      return;
     }
     const result = outcome;
     if (!result || result.accepted) {
       accept();
       return;
     }
-    const reason = refuse(result.reason);
+    const reason = refuse(result.reason, result.retryAfterMs);
     if (reason !== void 0) throw new Error(reason);
   };
   const pi = {
@@ -20526,7 +20651,8 @@ async function createHostedSession(options2) {
     // Hosts take deliveries straight into the conversation; context(), if called, adds nothing.
     answerOnDelivery: true,
     ...options2.env ? { env: options2.env } : {},
-    ...options2.publishSessionEnv === false ? { publishSessionEnv: false } : {}
+    ...options2.publishSessionEnv === false ? { publishSessionEnv: false } : {},
+    ...options2.messagingOnly ? { messagingOnly: true } : {}
   });
   const tool = tools.find((candidate) => candidate.name === "parley");
   if (!tool) throw new Error("Parley registered no parley tool");
@@ -20898,7 +21024,18 @@ async function serveHost(host2) {
   };
   const sharedParent = host2.sharedParent?.() ?? false;
   const control = serveControl(hostPid, cwd, onHook);
+  const joinEarly = () => {
+    const early = sessionId ? void 0 : takeEarlySessionId(hostPid, cwd);
+    if (early) {
+      wakeTarget ??= early;
+      join_(early);
+    }
+  };
   if (sessionId) join_(sessionId);
+  else {
+    joinEarly();
+    setTimeout(joinEarly, 1e3).unref();
+  }
   const callSession = async (meta) => {
     const exact = host2.sessionOfCall?.(meta);
     if (!exact || released) return;

@@ -1427,6 +1427,7 @@ function hostProcessOptions() {
 }
 
 // broker/process-lock.ts
+var DARWIN_O_EXLOCK = 32;
 var loadedNativeLocks;
 function nativeLocks() {
   loadedNativeLocks ??= loadNativeLocks();
@@ -1452,15 +1453,32 @@ function loadNativeLocks() {
     }
   };
 }
+function openLocked(file) {
+  const flags = constants.O_RDWR | constants.O_CREAT;
+  if (process.platform === "darwin") {
+    try {
+      return openSync(file, flags | DARWIN_O_EXLOCK | constants.O_NONBLOCK, 384);
+    } catch (error) {
+      if (error.code === "EAGAIN") return null;
+      throw error;
+    }
+  }
+  const fd = openSync(file, flags, 384);
+  let locked = false;
+  try {
+    locked = nativeLocks().tryLock(fd);
+    return locked ? fd : null;
+  } finally {
+    if (!locked) closeSync(fd);
+  }
+}
 function tryAcquireProcessLock(directory) {
   mkdirSync(directory, { recursive: true, mode: 448 });
-  const fd = openSync(path.join(directory, ".process.lock"), constants.O_RDWR | constants.O_CREAT, 384);
+  const fd = openLocked(path.join(directory, ".process.lock"));
+  if (fd === null) return Object.freeze({ status: "occupied", owner: readDiagnosticOwner(directory) });
   let retained = false;
   try {
     if (!fstatSync(fd).isFile()) throw new Error("Process lock must be a regular file");
-    if (!nativeLocks().tryLock(fd)) {
-      return Object.freeze({ status: "occupied", owner: readDiagnosticOwner(directory) });
-    }
     const owner = Object.freeze({
       pid: process.pid,
       claimId: randomUUID3(),
@@ -1476,7 +1494,7 @@ function tryAcquireProcessLock(directory) {
         const ownedDescriptor = descriptor;
         descriptor = null;
         try {
-          nativeLocks().unlock(ownedDescriptor);
+          if (process.platform !== "darwin") nativeLocks().unlock(ownedDescriptor);
         } finally {
           closeSync(ownedDescriptor);
         }

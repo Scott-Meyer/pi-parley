@@ -26,6 +26,8 @@ export type DeliveryOutcome = {
 } | {
     readonly accepted: false;
     readonly reason: string;
+    /** The host won't take it sooner than this (a rate limit); Parley waits at least so long. */
+    readonly retryAfterMs?: number;
 };
 export interface HostedSessionOptions {
     readonly cwd: string;
@@ -47,6 +49,10 @@ export interface HostedSessionOptions {
     /** false: don't put the session's id in the process environment. For processes that run
      * several sessions. */
     readonly publishSessionEnv?: boolean;
+    /** true: the tool only messages. It can't link computers over SSH or open projects, and the
+     * session never starts or joins this computer's link keeper. Sessions on computers something
+     * else has linked are still colleagues. Default: the whole tool. */
+    readonly messagingOnly?: boolean;
     /** Parley renamed the session (its agent used `rename`). */
     readonly nameChanged?: (name: string) => void;
 }

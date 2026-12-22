@@ -838,6 +838,7 @@ function hostProcessOptions() {
 }
 
 // broker/process-lock.ts
+var DARWIN_O_EXLOCK = 32;
 var loadedNativeLocks;
 function nativeLocks() {
   loadedNativeLocks ??= loadNativeLocks();
@@ -863,15 +864,32 @@ function loadNativeLocks() {
     }
   };
 }
+function openLocked(file) {
+  const flags = constants.O_RDWR | constants.O_CREAT;
+  if (process.platform === "darwin") {
+    try {
+      return openSync2(file, flags | DARWIN_O_EXLOCK | constants.O_NONBLOCK, 384);
+    } catch (error) {
+      if (error.code === "EAGAIN") return null;
+      throw error;
+    }
+  }
+  const fd = openSync2(file, flags, 384);
+  let locked = false;
+  try {
+    locked = nativeLocks().tryLock(fd);
+    return locked ? fd : null;
+  } finally {
+    if (!locked) closeSync2(fd);
+  }
+}
 function tryAcquireProcessLock(directory) {
   mkdirSync3(directory, { recursive: true, mode: 448 });
-  const fd = openSync2(path.join(directory, ".process.lock"), constants.O_RDWR | constants.O_CREAT, 384);
+  const fd = openLocked(path.join(directory, ".process.lock"));
+  if (fd === null) return Object.freeze({ status: "occupied", owner: readDiagnosticOwner(directory) });
   let retained = false;
   try {
     if (!fstatSync(fd).isFile()) throw new Error("Process lock must be a regular file");
-    if (!nativeLocks().tryLock(fd)) {
-      return Object.freeze({ status: "occupied", owner: readDiagnosticOwner(directory) });
-    }
     const owner = Object.freeze({
       pid: process.pid,
       claimId: randomUUID2(),
@@ -887,7 +905,7 @@ function tryAcquireProcessLock(directory) {
         const ownedDescriptor = descriptor;
         descriptor = null;
         try {
-          nativeLocks().unlock(ownedDescriptor);
+          if (process.platform !== "darwin") nativeLocks().unlock(ownedDescriptor);
         } finally {
           closeSync2(ownedDescriptor);
         }
@@ -1030,7 +1048,7 @@ import { dirname as dirname2, join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // broker/bundle.ts
-var bundledBuild = true ? JSON.parse('{"packageVersion":"1.10.0","sourceId":"ad99524073bc0854860ea3f56b36124048b0fdd62a4d9b2171f4796c823dbad1"}') : void 0;
+var bundledBuild = true ? JSON.parse('{"packageVersion":"1.10.0","sourceId":"ab522cd1a0983147cfdbfd8ed616ad5ca202a320f13d7c1600b9552bb8397ec1"}') : void 0;
 
 // broker/build.ts
 function getBrokerBuildIdentity(extensionDir = join5(dirname2(fileURLToPath(import.meta.url)), "..")) {
