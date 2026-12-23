@@ -141,9 +141,16 @@ export async function serveHost(host: Host): Promise<void> {
 
   // The host's tool calls name their session exactly (Codex); a guess from an earlier hook may
   // have given it to a sibling server, which then hands it over.
-  const callSession = async (meta: Record<string, unknown> | undefined) => {
+  // One at a time: calls made together must not each switch the server.
+  let switching: Promise<void> = Promise.resolve();
+  const callSession = (meta: Record<string, unknown> | undefined): Promise<void> => {
     const exact = host.sessionOfCall?.(meta);
-    if (!exact) return;
+    if (!exact) return Promise.resolve();
+    const switched = switching.then(() => serve(exact));
+    switching = switched.catch(() => {});
+    return switched;
+  };
+  const serve = async (exact: string) => {
     if (session.started() && sessionId === exact) { wakeTarget = exact; return; }
     // Hooks came first and said another session of the same folder. The host starts a server for
     // each session, so the one calling is this server's.
