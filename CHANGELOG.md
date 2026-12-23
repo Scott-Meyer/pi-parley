@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.2 - 2026-12-22
 
 - `inboundTrigger` applies to Claude Code and Codex sessions. With `"never"` or `"replies"`, a message that may not wake a session waits for your next prompt there; before, it woke the session anyway. Answers the session asked for still wake it. The same goes for the safe setting Parley falls back to when `config.json` can't be read.
 - `parley connect claude` and `parley connect codex` work from an npm install without Pi. The server they set up couldn't start (`Cannot find package 'typebox'`), so the session never joined and nothing said why. The plugin wasn't affected.
