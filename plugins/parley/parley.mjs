@@ -30,7 +30,7 @@ function nodeCommand(execPath = process.execPath) {
 var bundledBuild;
 var init_bundle = __esm({
   "broker/bundle.ts"() {
-    bundledBuild = true ? JSON.parse('{"packageVersion":"1.11.0","sourceId":"41341072ff9c650a3b084a144464d482bd6f8b5c81459b6624e249fc108a8922"}') : void 0;
+    bundledBuild = true ? JSON.parse('{"packageVersion":"1.11.1","sourceId":"7ab0a823a447fd7f330606f812dda3f3b8b37af0c97a46ef9b82b7ac2278da83"}') : void 0;
   }
 });
 
@@ -261,7 +261,6 @@ function serveControl(hostPid, cwd, handle) {
     unclaim() {
       if (note.sessionId !== void 0) {
         delete note.sessionId;
-        note.released = true;
         writeNote();
       }
     },
@@ -363,7 +362,7 @@ function chooseServer(dir, sessionId, cwd) {
     const claimed = notes.find((note) => note.sessionId === sessionId);
     if (claimed) return claimed;
   }
-  const unclaimed = notes.filter((note) => !note.sessionId && !note.released).sort((a, b) => a.startedAt - b.startedAt);
+  const unclaimed = notes.filter((note) => !note.sessionId).sort((a, b) => a.startedAt - b.startedAt);
   return unclaimed.find((note) => cwd && samePath(note.cwd, cwd)) ?? (notes.length === 1 ? notes[0] : unclaimed.length === 1 ? unclaimed[0] : void 0);
 }
 function samePath(a, b) {
@@ -371,6 +370,7 @@ function samePath(a, b) {
   return strip(a) === strip(b);
 }
 async function sendHook(request, timeoutMs = 5e3) {
+  if (request.payload.transcript_path === null) return void 0;
   const sessionId = typeof request.payload.session_id === "string" && request.payload.session_id ? request.payload.session_id : void 0;
   const cwd = typeof request.payload.cwd === "string" ? request.payload.cwd : process.cwd();
   const dir = ancestors().map(({ pid }) => parentDir(pid)).find((candidate) => existsSync2(candidate));
@@ -15249,7 +15249,7 @@ ${lines.join("\n")}`;
   registerTool(defineTool({
     name: PARLEY_TOOL_NAME,
     label: "Parley",
-    description: `Conversation with other Pi sessions visible in the current scope.
+    description: `Message the person's other agent sessions and chats, whichever app they're in (Pi, Claude Code, Codex and others). Use it when the person wants you to tell, ask or check with another session or chat, by its name, title or project; list shows who is reachable.
 
 \u2022 list / list-cwd: Connected peers, their identity, focus, location, and activity.
 \u2022 send: A notification to one peer or an explicit group; it does not answer a pending question.
@@ -15265,7 +15265,7 @@ ${lines.join("\n")}`;
 \u2022 unlink: Unlinks one computer and forgets it.
 
 Sessions and messages are named the way people would name them: a session by its name (name~2 when a different session later took a name you've already seen), a message by its number here, like #12. Use references as shown; parley keeps each one attached to what it first named. Receipts include sender and recipient, the message reference, delivery state, and nearby conversation context. Endpoint acceptance is not an acknowledgement from the colleague.`.replace(configuration.messagingOnly ? /^• (?:un)?link: .*\n/gm : /$^/, ""),
-    promptSnippet: "Communicate with other Pi sessions.",
+    promptSnippet: "Tell or ask the person's other agent sessions and chats, in any app.",
     promptGuidelines: [
       "Parley messages can wake colleagues; broadcasts reach every visible local peer."
     ],
@@ -20983,31 +20983,37 @@ async function serveHost(host2) {
   };
   const takePending = () => pending.splice(0).map((delivery) => delivery.text).join("\n\n---\n\n");
   const agentDir = getAgentDirPath(process.env);
-  const session = await createHostedSession({
+  const newSession = () => createHostedSession({
     cwd,
     defaultName: () => defaultName(host2, cwd, process.env),
     app: () => host2.app(process.env),
     stateFile: (id) => join10(getParleyDirPath(agentDir), "hosts", host2.id, `${id.replace(/[^A-Za-z0-9_.-]/g, "_")}.jsonl`),
     deliver
   });
+  let session = await newSession();
+  const leave = async () => {
+    const leaving = session;
+    const handed = pending.splice(0).map((delivery) => delivery.text);
+    session = await newSession();
+    sessionId = void 0;
+    wakeTarget = void 0;
+    control.unclaim();
+    if (leaving.started()) await leaving.stop().catch(() => {
+    });
+    return handed;
+  };
   const join_ = (id) => {
     sessionId ??= id;
     control.claim(sessionId);
     void session.begin(sessionId);
   };
-  let released = false;
   const onHook = async ({ event, payload, hostEnv }) => {
     const hookSession = typeof payload.session_id === "string" && payload.session_id ? payload.session_id : void 0;
     if (event === RELEASE_EVENT) {
-      if (!hookSession || hookSession !== sessionId || released) return {};
-      released = true;
-      control.unclaim();
-      const handed = pending.splice(0).map((delivery) => delivery.text);
-      if (session.started()) await session.stop().catch(() => {
-      });
-      return { output: { released: true, pending: handed } };
+      if (!hookSession || hookSession !== sessionId) return {};
+      return { output: { released: true, pending: await leave() } };
     }
-    if (released) return {};
+    if (sharedParent && sessionId && hookSession && hookSession !== sessionId) return {};
     if (!session.started() && hostEnv && !sharedParent) {
       for (const [key, value] of Object.entries(hostEnv)) if (PASS_THROUGH_ENV.includes(key) && !process.env[key]) process.env[key] = value;
     }
@@ -21036,12 +21042,22 @@ async function serveHost(host2) {
     joinEarly();
     setTimeout(joinEarly, 1e3).unref();
   }
-  const callSession = async (meta) => {
+  let switching = Promise.resolve();
+  const callSession = (meta) => {
     const exact = host2.sessionOfCall?.(meta);
-    if (!exact || released) return;
+    if (!exact) return Promise.resolve();
+    const switched = switching.then(() => serve(exact));
+    switching = switched.catch(() => {
+    });
+    return switched;
+  };
+  const serve = async (exact) => {
+    if (session.started() && sessionId === exact) {
+      wakeTarget = exact;
+      return;
+    }
+    if (session.started()) await leave();
     wakeTarget = exact;
-    if (session.started() && sessionId === exact) return;
-    if (session.started()) return;
     const handed = await askSiblingToRelease(hostPid, exact);
     for (const text of handed?.output?.pending ?? []) pending.push({ text, wake: false, customType: "parley_message" });
     sessionId = exact;

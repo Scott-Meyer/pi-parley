@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.1 - 2026-12-22
 
 - A message wakes a Codex chat in the ChatGPT app after its first turn. The app runs short hidden threads after each turn, and Parley took the latest one for the chat, so messages waited until the person's next prompt. Threads Codex doesn't keep are no longer taken for sessions.
 - Two Codex chats opened in the same folder each settle on their own Parley server once they use the tool, whichever was prompted first. Before, one of them could be left without Parley.
