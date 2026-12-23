@@ -224,6 +224,24 @@ try {
   });
   console.log("✓ hostless packed install: broker started, registered a client, committed state and shut down cleanly");
 
+  // `parley connect` points Claude Code and Codex at this command, with no Pi installed.
+  // Its hook sockets sit deeper than the broker's, so their folder must be short on macOS.
+  const hostedAgent = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "plh-"));
+  agentDirs.push(hostedAgent);
+  for (const app of ["codex", "claude"]) {
+    const server = spawnSync(process.execPath, [join(hostlessExtension, "bin", "parley.mjs"), "mcp", app], {
+      cwd: hostlessProject, encoding: "utf8", timeout: 20_000, env: { ...process.env, PI_CODING_AGENT_DIR: hostedAgent },
+      input: [
+        { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "0" } } },
+        { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      ].map((message) => `${JSON.stringify(message)}\n`).join(""),
+    });
+    const listed = server.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line)).find((message) => message.id === 2);
+    assert.equal(listed?.result?.tools?.[0]?.name, "parley", `packed ${app} server: ${server.stderr}`);
+  }
+  rmSync(hostedAgent, { recursive: true, force: true });
+  console.log("✓ hostless packed install: the Claude Code and Codex servers start");
+
   for (const host of hosts) {
     const project = join(scratch, host.label);
     const agentDir = join(project, "agent");

@@ -30,7 +30,7 @@ function nodeCommand(execPath = process.execPath) {
 var bundledBuild;
 var init_bundle = __esm({
   "broker/bundle.ts"() {
-    bundledBuild = true ? JSON.parse('{"packageVersion":"1.11.1","sourceId":"7ab0a823a447fd7f330606f812dda3f3b8b37af0c97a46ef9b82b7ac2278da83"}') : void 0;
+    bundledBuild = true ? JSON.parse('{"packageVersion":"1.11.1","sourceId":"71b50a6967a8a95ccaf887e1a559acfdc1465ac068da0fc4f8cb897cae1fd5cf"}') : void 0;
   }
 });
 
@@ -20973,7 +20973,7 @@ async function serveHost(host2) {
   const pending = [];
   let wakeTarget = sessionId;
   const deliver = (delivery) => {
-    if (host2.wake && wakeTarget) {
+    if (delivery.wake && host2.wake && wakeTarget) {
       void host2.wake(delivery.text, { sessionId: wakeTarget }).then((accepted) => {
         if (!accepted) pending.push(delivery);
       });
@@ -20981,7 +20981,11 @@ async function serveHost(host2) {
     }
     pending.push(delivery);
   };
-  const takePending = () => pending.splice(0).map((delivery) => delivery.text).join("\n\n---\n\n");
+  const takePending = (event) => {
+    const due = pending.filter((delivery) => delivery.wake || event === "UserPromptSubmit");
+    pending.splice(0, pending.length, ...pending.filter((delivery) => !due.includes(delivery)));
+    return due.map((delivery) => delivery.text).join("\n\n---\n\n");
+  };
   const agentDir = getAgentDirPath(process.env);
   const newSession = () => createHostedSession({
     cwd,
@@ -20993,7 +20997,9 @@ async function serveHost(host2) {
   let session = await newSession();
   const leave = async () => {
     const leaving = session;
-    const handed = pending.splice(0).map((delivery) => delivery.text);
+    const held = pending.splice(0);
+    const texts = (wake) => held.filter((delivery) => delivery.wake === wake).map((delivery) => delivery.text);
+    const handed = { pending: texts(true), waiting: texts(false) };
     session = await newSession();
     sessionId = void 0;
     wakeTarget = void 0;
@@ -21011,7 +21017,7 @@ async function serveHost(host2) {
     const hookSession = typeof payload.session_id === "string" && payload.session_id ? payload.session_id : void 0;
     if (event === RELEASE_EVENT) {
       if (!hookSession || hookSession !== sessionId) return {};
-      return { output: { released: true, pending: await leave() } };
+      return { output: { released: true, ...await leave() } };
     }
     if (sharedParent && sessionId && hookSession && hookSession !== sessionId) return {};
     if (!session.started() && hostEnv && !sharedParent) {
@@ -21023,8 +21029,9 @@ async function serveHost(host2) {
     }
     if (event === "UserPromptSubmit") session.setBusy(true);
     if (event === "Stop") session.setBusy(false);
-    if (!BOUNDARY_EVENTS.has(event) || pending.length === 0) return {};
-    const output = host2.hookOutput(event, takePending());
+    const text = BOUNDARY_EVENTS.has(event) ? takePending(event) : "";
+    if (!text) return {};
+    const output = host2.hookOutput(event, text);
     if (output && event === "Stop") session.setBusy(true);
     return output ? { output } : {};
   };
@@ -21059,7 +21066,8 @@ async function serveHost(host2) {
     if (session.started()) await leave();
     wakeTarget = exact;
     const handed = await askSiblingToRelease(hostPid, exact);
-    for (const text of handed?.output?.pending ?? []) pending.push({ text, wake: false, customType: "parley_message" });
+    for (const text of handed?.output?.pending ?? []) pending.push({ text, wake: true, customType: "parley_message" });
+    for (const text of handed?.output?.waiting ?? []) pending.push({ text, wake: false, customType: "parley_message" });
     sessionId = exact;
     control.claim(exact);
     await session.begin(exact);

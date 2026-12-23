@@ -175,6 +175,53 @@ test("in Codex, the server learns its thread from the first hook, wakes it with 
   }
 });
 
+test("with inboundTrigger \"never\", a message waits for the person's next prompt, and an answer still wakes the session", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
+  const root = mkdtempSync("/tmp/pl-hosts-");
+  const agentDir = path.join(root, "agent");
+  mkdirSync(path.join(agentDir, "parley"), { recursive: true });
+  writeFileSync(path.join(agentDir, "parley", "config.json"), JSON.stringify({ inboundTrigger: "never" }));
+  const queued = path.join(root, "queued.jsonl");
+  const fakeCodex = path.join(root, "codex");
+  writeFileSync(fakeCodex, `#!/bin/sh\nif [ "$2" = --help ]; then exit 0; fi\nprintf '%s\\n' "$*" >> ${queued}\n`);
+  chmodSync(fakeCodex, 0o755);
+  const env = cleanEnv({ PI_CODING_AGENT_DIR: agentDir, PI_PARLEY_CODEX_BIN: fakeCodex });
+  const server = spawn(process.execPath, [bin, "mcp", "codex"], { cwd: root, stdio: ["pipe", "pipe", "inherit"], env });
+  const client = mcpClient(server);
+  const hook = (event: string) => new Promise<string>((resolve) => {
+    const child = spawn(process.execPath, [bin, "hook", event], { stdio: ["pipe", "pipe", "inherit"], env });
+    let out = ""; child.stdout!.on("data", (d) => { out += d; });
+    child.on("close", () => resolve(out.trim()));
+    child.stdin!.end(JSON.stringify({ hook_event_name: event, session_id: "thread-9", cwd: root }));
+  });
+  const wakes = () => { try { return readFileSync(queued, "utf8"); } catch { return ""; } };
+  let other: Awaited<ReturnType<typeof colleague>> | undefined;
+  try {
+    await client.start();
+    await hook("SessionStart");
+    other = await colleague(agentDir, root);
+    const name = `${path.basename(root)}:codex`;
+    await eventually(async () => new RegExp(`• ${name} `).test((await other!.session.call({ action: "list" })).text), "the session joins");
+    await other.session.call({ action: "send", to: name, message: "no hurry" });
+    await new Promise((r) => setTimeout(r, 1_500));
+    assert.equal(wakes(), "", "it isn't woken");
+    assert.equal(await hook("Stop"), "", "a finished turn isn't extended for it");
+    assert.match(await hook("UserPromptSubmit"), /no hurry/, "the person's next prompt brings it along");
+    await hook("Stop");
+
+    const list = (await other.session.call({ action: "status" })).text;
+    const self = /Session: (\S+)/.exec(list)![1]!;
+    await client.request("tools/call", { name: "parley", arguments: { action: "ask", to: self, message: "which branch?", blocking: false }, _meta: { threadId: "thread-9" } });
+    await eventually(async () => /which branch/.test((await other!.session.call({ action: "pending" })).text), "the question arrives");
+    await other.session.call({ action: "reply", message: "main" });
+    await eventually(() => /Reply to[\s\S]*main/.test(wakes()), "the answer it asked for wakes it");
+  } finally {
+    await other?.session.stop();
+    delete process.env.PI_CODING_AGENT_DIR;
+    server.stdin!.end(); server.kill("SIGTERM");
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a session's hooks reach its server when a version manager's shim starts every node", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
   const root = mkdtempSync("/tmp/pl-hosts-");
   const agentDir = path.join(root, "agent");

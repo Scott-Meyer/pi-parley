@@ -108,6 +108,9 @@
     "link/session.ts",
     "link/ssh.ts",
     "ui/**/*.ts",
+    "plugins/parley/parley.mjs",
+    "plugins/parley/broker.mjs",
+    "plugins/parley/keeper.mjs",
     "skills/**/*"
   ],
   "scripts": {

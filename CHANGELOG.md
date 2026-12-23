@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `inboundTrigger` applies to Claude Code and Codex sessions. With `"never"` or `"replies"`, a message that may not wake a session waits for your next prompt there; before, it woke the session anyway. Answers the session asked for still wake it. The same goes for the safe setting Parley falls back to when `config.json` can't be read.
+- `parley connect claude` and `parley connect codex` work from an npm install without Pi. The server they set up couldn't start (`Cannot find package 'typebox'`), so the session never joined and nothing said why. The plugin wasn't affected.
+
 ## 1.11.1 - 2026-12-22
 
 - A message wakes a Codex chat in the ChatGPT app after its first turn. The app runs short hidden threads after each turn, and Parley took the latest one for the chat, so messages waited until the person's next prompt. Threads Codex doesn't keep are no longer taken for sessions.

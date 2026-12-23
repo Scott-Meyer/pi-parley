@@ -68,13 +68,19 @@ export async function serveHost(host: Host): Promise<void> {
   // Where a wake goes: the host session the latest hook spoke for.
   let wakeTarget = sessionId;
   const deliver = (delivery: Delivery) => {
-    if (host.wake && wakeTarget) {
+    if (delivery.wake && host.wake && wakeTarget) {
       void host.wake(delivery.text, { sessionId: wakeTarget }).then((accepted) => { if (!accepted) pending.push(delivery); });
       return;
     }
     pending.push(delivery);
   };
-  const takePending = () => pending.splice(0).map((delivery) => delivery.text).join("\n\n---\n\n");
+  // What a turn boundary hands over. A message that may not wake the session (the person's
+  // inboundTrigger) waits for the person's next prompt: at the end of a turn it would start more work.
+  const takePending = (event: string) => {
+    const due = pending.filter((delivery) => delivery.wake || event === "UserPromptSubmit");
+    pending.splice(0, pending.length, ...pending.filter((delivery) => !due.includes(delivery)));
+    return due.map((delivery) => delivery.text).join("\n\n---\n\n");
+  };
 
   const agentDir = getAgentDirPath(process.env);
   const newSession = () => createHostedSession({
@@ -88,7 +94,9 @@ export async function serveHost(host: Host): Promise<void> {
   // Leave Parley as this session, ready to serve another. What was held for it is returned.
   const leave = async () => {
     const leaving = session;
-    const handed = pending.splice(0).map((delivery) => delivery.text);
+    const held = pending.splice(0);
+    const texts = (wake: boolean) => held.filter((delivery) => delivery.wake === wake).map((delivery) => delivery.text);
+    const handed = { pending: texts(true), waiting: texts(false) };
     session = await newSession();
     sessionId = undefined;
     wakeTarget = undefined;
@@ -108,7 +116,7 @@ export async function serveHost(host: Host): Promise<void> {
     // handing over what we were holding for it.
     if (event === RELEASE_EVENT) {
       if (!hookSession || hookSession !== sessionId) return {};
-      return { output: { released: true, pending: await leave() } };
+      return { output: { released: true, ...await leave() } };
     }
     // Under an app server, another session's hook can come here when nothing else serves it.
     // This session mustn't take its turns, wake it, or hand it messages.
@@ -123,8 +131,9 @@ export async function serveHost(host: Host): Promise<void> {
     }
     if (event === "UserPromptSubmit") session.setBusy(true);
     if (event === "Stop") session.setBusy(false);
-    if (!BOUNDARY_EVENTS.has(event) || pending.length === 0) return {};
-    const output = host.hookOutput(event, takePending());
+    const text = BOUNDARY_EVENTS.has(event) ? takePending(event) : "";
+    if (!text) return {};
+    const output = host.hookOutput(event, text);
     if (output && event === "Stop") session.setBusy(true);
     return output ? { output } : {};
   };
@@ -157,7 +166,8 @@ export async function serveHost(host: Host): Promise<void> {
     if (session.started()) await leave();
     wakeTarget = exact;
     const handed = await askSiblingToRelease(hostPid, exact);
-    for (const text of (handed?.output?.pending as string[] | undefined) ?? []) pending.push({ text, wake: false, customType: "parley_message" });
+    for (const text of (handed?.output?.pending as string[] | undefined) ?? []) pending.push({ text, wake: true, customType: "parley_message" });
+    for (const text of (handed?.output?.waiting as string[] | undefined) ?? []) pending.push({ text, wake: false, customType: "parley_message" });
     sessionId = exact;
     control.claim(exact);
     await session.begin(exact);
