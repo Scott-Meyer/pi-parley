@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 410" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">One computer, or all of them</title>
+<desc id="d">On a laptop, Claude Code asks Codex a question through Parley and gets an answer. The view pulls back to show a dev server and a Windows PC linked over SSH. Claude Code asks the Codex session on the dev server whether the tests passed, and that answer comes back too.</desc>
+<style>
+.w{fill:none;stroke:#3b4152;stroke-width:2}.n{fill:#eceef4;font-weight:600;font-size:15px}.s{fill:#8d94a6;font-size:12px}.c{fill:#1c1f2a;stroke:#2e3342}.m{fill:#151822;stroke:#2e3342;stroke-width:1.5}
+.d{offset-rotate:0deg;opacity:0}
+.a1{offset-path:path('M200 204 L292 204 C240 204 240 272 200 272');animation:a1 18s infinite}@keyframes a1{0%,4.4%{offset-distance:0%;opacity:0}5.6%{opacity:1}12.2%{offset-distance:100%;opacity:1}13.3%,100%{offset-distance:100%;opacity:0}}
+.a2{offset-path:path('M200 272 C240 272 240 204 292 204 L200 204');animation:a2 18s infinite}@keyframes a2{0%,17.8%{offset-distance:0%;opacity:0}18.9%{opacity:1}25.6%{offset-distance:100%;opacity:1}26.7%,100%{offset-distance:100%;opacity:0}}
+.b1{offset-path:path('M200 204 L292 204 C420 204 460 118 602 118');animation:b1 18s infinite}@keyframes b1{0%,50.0%{offset-distance:0%;opacity:0}51.1%{opacity:1}61.1%{offset-distance:100%;opacity:1}62.2%,100%{offset-distance:100%;opacity:0}}
+.b2{offset-path:path('M602 118 C460 118 420 204 292 204 L200 204');animation:b2 18s infinite}@keyframes b2{0%,70.0%{offset-distance:0%;opacity:0}71.1%{opacity:1}81.1%{offset-distance:100%;opacity:1}82.2%,100%{offset-distance:100%;opacity:0}}
+.p1{opacity:0;animation:p1 18s infinite}@keyframes p1{0%,3.3%{opacity:0}5.6%,14.4%{opacity:1}16.7%,100%{opacity:0}}
+.p2{opacity:0;animation:p2 18s infinite}@keyframes p2{0%,16.7%{opacity:0}18.9%,32.2%{opacity:1}34.4%,100%{opacity:0}}
+.q{opacity:0;animation:q 18s infinite}@keyframes q{0%,48.9%{opacity:0}51.1%,65.6%{opacity:1}67.8%,100%{opacity:0}}
+.r{opacity:0;animation:r 18s infinite}@keyframes r{0%,68.9%{opacity:0}71.1%,91.1%{opacity:1}93.3%,100%{opacity:0}}
+.cam{transform-origin:0 0;animation:cam 18s ease-in-out infinite}@keyframes cam{0%,34%{transform:translate(163px,-97px) scale(1.5)}45%,94%{transform:none}100%{transform:translate(163px,-97px) scale(1.5)}}
+.far{animation:far 18s infinite}@keyframes far{0%,37%{opacity:0}45%,94%{opacity:1}97%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.cam,.far,.d,.p1,.p2,.q,.r{animation:none}.q{opacity:1}}
+</style>
+<rect width="880" height="410" rx="18" fill="#12141b"/>
+<g class="cam">
+<g class="far"><path class="w" stroke-dasharray="5 6" d="M292 204 C420 204 460 118 602 118"/><path class="w" stroke-dasharray="5 6" d="M292 204 C420 204 460 290 602 290"/>
+<text x="500" y="209" class="s">linked with your own ssh</text>
+<rect class="m" x="586" y="58" width="262" height="102" rx="14"/><text x="604" y="80" class="s" font-weight="600">Dev server</text><rect class="c" x="602" y="92" width="230" height="52" rx="11"/><circle cx="622" cy="118" r="6" fill="#6ea8fe"/><text x="638" y="115" class="n">Codex</text><text x="638" y="132" class="s">running the tests</text>
+<rect class="m" x="586" y="230" width="262" height="102" rx="14"/><text x="604" y="252" class="s" font-weight="600">Windows PC</text><rect class="c" x="602" y="264" width="230" height="52" rx="11"/><circle cx="622" cy="290" r="6" fill="#7fd1b9"/><text x="638" y="287" class="n">Pi</text><text x="638" y="304" class="s">fixing the installer</text></g>
+<rect class="m" x="30" y="72" width="310" height="244" rx="14"/><text x="50" y="97" class="s" font-weight="600">Your laptop</text>
+<path class="w" d="M200 136 C240 136 240 204 292 204"/><path class="w" d="M200 204 L292 204"/><path class="w" d="M200 272 C240 272 240 204 292 204"/>
+<circle class="d a1" r="6" fill="#e8a27c"/><circle class="d a2" r="6" fill="#6ea8fe"/><circle class="d b1" r="7" fill="#e8a27c"/><circle class="d b2" r="7" fill="#6ea8fe"/>
+<rect class="c" x="50" y="110" width="150" height="52" rx="11"/><circle cx="70" cy="136" r="6" fill="#7fd1b9"/><text x="86" y="133" class="n">Pi</text><text x="86" y="150" class="s">docs</text><rect class="c" x="50" y="178" width="150" height="52" rx="11"/><circle cx="70" cy="204" r="6" fill="#e8a27c"/><text x="86" y="201" class="n">Claude Code</text><text x="86" y="218" class="s">release notes</text><rect class="c" x="50" y="246" width="150" height="52" rx="11"/><circle cx="70" cy="272" r="6" fill="#6ea8fe"/><text x="86" y="269" class="n">Codex</text><text x="86" y="286" class="s">payments</text>
+<circle cx="292" cy="204" r="30" fill="#2a2150" stroke="#8a6cf0" stroke-width="2"/><text x="292" y="208.500" class="n" style="font-size:13px" text-anchor="middle">Parley</text>
+<g class="p1"><rect x="222" y="116" width="110" height="26" rx="8" fill="#e8a27c"/><text x="277" y="132.5" text-anchor="middle" font-size="10" font-weight="600" fill="#24140b">“Why only 3 tries?”</text></g><g class="p2"><rect x="207" y="280" width="126" height="26" rx="8" fill="#6ea8fe"/><text x="270" y="296.5" text-anchor="middle" font-size="10" font-weight="600" fill="#0c1424">“A 4th locks the card.”</text></g>
+<g class="q"><rect x="352" y="66" width="190" height="34" rx="10" fill="#e8a27c"/><text x="447" y="87.7" text-anchor="middle" font-size="13.5" font-weight="600" fill="#24140b">“Did the tests pass?”</text></g><g class="r"><rect x="352" y="66" width="190" height="34" rx="10" fill="#6ea8fe"/><text x="447" y="87.7" text-anchor="middle" font-size="13.5" font-weight="600" fill="#0c1424">“All but one. It’s flaky.”</text></g>
+</g>
+</svg>
