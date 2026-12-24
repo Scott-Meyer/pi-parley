@@ -27,7 +27,7 @@ Create `~/.pi/agent/parley/config.json`:
 | `enabled` | true | Enable/disable parley entirely |
 | `linkByDefault` | true | Interactive sessions link computers this one has ssh connections to, unless `/parley link off` was used or the session is in a FlightDeck tab. See [Other computers](other-computers.md). `PI_PARLEY_LINK_BY_DEFAULT=0` overrides it for one process tree |
 | `herdrNames` | true | In a herdr pane, keep the session's name and herdr's names in step |
-| `replyHint` | true | Include a reply affordance for incoming asks in the rendered message |
+| `replyHint` | true | Tell an agent that's asked something how to answer, and show the reply command under the message in Pi |
 | `status` | — | Optional custom status suffix shown after the automatic lifecycle status, for example `thinking · researching` |
 
 If `config.json` cannot be parsed or contains an invalid value, pi-parley logs the error and uses safe defaults: `inboundTrigger: "never"` and `confirmSend: true` until the config is fixed. Explicit requested-answer and control-notice delivery still applies. A valid explicit `enabled: false` remains respected even if another setting is invalid; outbox sends without a confirmation UI stay blocked.

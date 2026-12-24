@@ -10,7 +10,7 @@ to know. Instead of digging it out and pasting it across, have Claude ask the se
 *Real sessions, sped up.*
 
 It isn't a group chat or shared memory. Each session keeps its own conversation. Others can see its name,
-folder and whether it's busy; anything more, they have to ask.
+folder, model and whether it's busy; anything more, they have to ask.
 
 ## Things to say
 
