@@ -23,7 +23,7 @@ Create `~/.pi/agent/parley/config.json`:
 | `brokerCommand` | `"npx"` | Advanced trusted override for the broker executable. The default value is hardened internally to launch the resolved bundled `tsx` CLI through the current Node executable instead of resolving `npx` through `PATH`. |
 | `brokerArgs` | `["--no-install", "tsx"]` | Advanced trusted arguments passed to custom `brokerCommand` before the broker script path |
 | `confirmSend` | false | Show a confirmation dialog before ordinary sends from an interactive session with UI; caller-supplied `replyTo` skips it |
-| `inboundTrigger` | `"always"` | Auto-trigger policy for unsolicited broker messages: `"always"`, `"replies"`, or `"never"`. Answers a session asked for and withdrawal notices are delivered either way. Pi sessions, and applications that embed Parley and honor it; Claude Code and Codex sessions are woken regardless of this setting for now. |
+| `inboundTrigger` | `"always"` | Auto-trigger policy for unsolicited broker messages: `"always"`, `"replies"`, or `"never"`. Answers a session asked for and withdrawal notices are delivered either way. A message that may not wake a Claude Code or Codex session waits for your next prompt there (1.11.2 or later). |
 | `enabled` | true | Enable/disable parley entirely |
 | `linkByDefault` | true | Interactive sessions link computers this one has ssh connections to, unless `/parley link off` was used or the session is in a FlightDeck tab. See [Other computers](other-computers.md). `PI_PARLEY_LINK_BY_DEFAULT=0` overrides it for one process tree |
 | `herdrNames` | true | In a herdr pane, keep the session's name and herdr's names in step |
