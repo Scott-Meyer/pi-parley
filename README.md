@@ -7,7 +7,7 @@ to know. Instead of digging it out and pasting it across, have Claude ask the se
 
 ![Claude Code is asked for a changelog line. It asks the Codex session that made the change why the limit is 3, Codex answers, and Claude Code writes the line.](docs/images/ask.gif)
 
-*Real sessions, sped up.*
+*Real sessions, redrawn from the terminal and sped up.*
 
 It isn't a group chat or shared memory. Each session keeps its own conversation. Others can see its name,
 folder, model and whether it's busy; anything more, they have to ask.
