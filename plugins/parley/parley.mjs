@@ -30,7 +30,7 @@ function nodeCommand(execPath = process.execPath) {
 var bundledBuild;
 var init_bundle = __esm({
   "broker/bundle.ts"() {
-    bundledBuild = true ? JSON.parse('{"packageVersion":"1.11.2","sourceId":"a5b698985296f28b84eb10c8aeedbe652e6281008965e418d995f96f8c8932d0"}') : void 0;
+    bundledBuild = true ? JSON.parse('{"packageVersion":"1.11.2","sourceId":"b40d5fc7704ddaa215504692704dbf69237cbcc9307e2a88a1b9739c331f45df"}') : void 0;
   }
 });
 
@@ -13636,6 +13636,9 @@ Reply to your message: ${JSON.stringify(quoted)}` : "";
     const waiting = injectedMessage.senderWaitMode === "blocking" ? " \xB7 blocking ask" : injectedMessage.senderWaitMode === "nonblocking" ? " \xB7 async ask" : "";
     const request = injectedMessage.expectsReply ? `
 Reply requested${waiting}.${elapsed ? " The original wait window has elapsed." : ""}` : "";
+    const howToAnswer = injectedMessage.expectsReply && config.replyHint ? `
+
+They can't see this window. Answer with the parley tool: action reply, replyTo ${messageRef(injectedMessage.id)}.` : "";
     const compactionNotice = injectedMessage.peerCompaction ? `
 
 ${describeCompaction(senderDisplay, injectedMessage.peerCompaction, entry.from.id)}` : "";
@@ -13647,7 +13650,7 @@ ${describeCompaction(senderDisplay, injectedMessage.peerCompaction, entry.from.i
 ${verbatim(body)}
 
 ${formatInboundDeliveryMetadata(injectedMessage, messageRef)}
-Session: ${entry.from.cwd}${origin}${compactionNotice}`),
+Session: ${entry.from.cwd}${origin}${compactionNotice}${howToAnswer}`),
       topic,
       isRequestedAnswer
     };

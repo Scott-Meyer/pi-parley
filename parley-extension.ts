@@ -2250,13 +2250,18 @@ function installParleyExtension(
     const request = injectedMessage.expectsReply
       ? `\nReply requested${waiting}.${elapsed ? " The original wait window has elapsed." : ""}`
       : "";
+    // Without this, an agent may answer in its own window, where the one asking can't see it. Last,
+    // so it's what the agent reads before it answers.
+    const howToAnswer = injectedMessage.expectsReply && config.replyHint
+      ? `\n\nThey can't see this window. Answer with the parley tool: action reply, replyTo ${messageRef(injectedMessage.id)}.`
+      : "";
     const compactionNotice = injectedMessage.peerCompaction
       ? `\n\n${describeCompaction(senderDisplay, injectedMessage.peerCompaction, entry.from.id)}`
       : "";
     const body = entry.bodyText ?? injectedMessage.content.text + (injectedMessage.content.attachments?.length ? formatAttachments(injectedMessage.content.attachments) : "");
     return {
       display: { text: body, ...(quoted !== undefined ? { inReplyTo: quoted } : {}), ...(injectedMessage.audience ? { audience: injectedMessage.audience } : {}) },
-      content: presentForModel(`**From ${senderDisplay}**${focus}${request}${verbatim(topic)}\n\n${verbatim(body)}\n\n${formatInboundDeliveryMetadata(injectedMessage, messageRef)}\nSession: ${entry.from.cwd}${origin}${compactionNotice}`),
+      content: presentForModel(`**From ${senderDisplay}**${focus}${request}${verbatim(topic)}\n\n${verbatim(body)}\n\n${formatInboundDeliveryMetadata(injectedMessage, messageRef)}\nSession: ${entry.from.cwd}${origin}${compactionNotice}${howToAnswer}`),
       topic,
       isRequestedAnswer,
     };

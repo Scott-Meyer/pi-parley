@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A question gets its answer back. Parley now ends a question with how to answer it: "They can't see this window. Answer with the parley tool: action reply, replyTo #1." Before, Codex woke and answered in its own window, and the session that asked kept waiting: in 16 tries in the terminal, no answer came back; with this line, all 24 did. Only questions carry it, and `"replyHint": false` leaves it out.
+
 ## 1.11.2 - 2026-12-22
 
 - `inboundTrigger` applies to Claude Code and Codex sessions. With `"never"` or `"replies"`, a message that may not wake a session waits for your next prompt there; before, it woke the session anyway. Answers the session asked for still wake it. The same goes for the safe setting Parley falls back to when `config.json` can't be read.

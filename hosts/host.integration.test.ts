@@ -412,3 +412,25 @@ test("a call with a field the tool doesn't have sends nothing and says which fie
     await cleanup();
   }
 });
+
+test("a question ends by saying how to answer it; a message that needs no answer doesn't", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
+  const { host, listed, inbox, cleanup } = app();
+  try {
+    const alpha = await host("alpha", { env: {} });
+    const beta = await host("beta", { env: {} });
+    await alpha.begin("alpha-session"); await beta.begin("beta-session");
+    await eventually(async () => rows(await listed(alpha), "beta") === 1, "alpha sees beta");
+    await alpha.call({ action: "send", to: "beta", message: "the docs are updated" });
+    await eventually(() => inbox("beta").length === 1, "the message arrives");
+    assert.doesNotMatch(inbox("beta")[0]!.text, /parley tool/);
+    await alpha.call({ action: "ask", to: "beta", message: "why three?", blocking: false });
+    await eventually(() => inbox("beta").length === 2, "the question arrives");
+    const how = /can't see this window\. Answer with the parley tool: action reply, replyTo (#\d+)\.$/.exec(inbox("beta")[1]!.text);
+    assert.ok(how, inbox("beta")[1]!.text);
+    assert.equal((await beta.call({ action: "reply", replyTo: how[1], message: "the provider locks the card" })).isError, false);
+    await eventually(() => inbox("alpha").some((delivery) => /locks the card/.test(delivery.text)), "answering that way reaches the one who asked");
+    assert.doesNotMatch(inbox("alpha").at(-1)!.text, /parley tool/, "an answer isn't a question");
+  } finally {
+    await cleanup();
+  }
+});
