@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.11.3 - 2026-12-23
 
 - A question gets its answer back. Parley now ends a question with how to answer it: "They can't see this window. Answer with the parley tool: action reply, replyTo #1." Before, Codex woke and answered in its own window, and the session that asked kept waiting: in 16 tries in the terminal, no answer came back; with this line, all 24 did. Only questions carry it, and `"replyHint": false` leaves it out.
+- The README opens with what Parley is for, for Pi, Claude Code and Codex alike. The reference moved to [docs/](https://github.com/Scott-Meyer/pi-parley/tree/main/docs).
 
 ## 1.11.2 - 2026-12-22
 
